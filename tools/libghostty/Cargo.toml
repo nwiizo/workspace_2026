@@ -1,0 +1,9 @@
+[package]
+name = "libghostty-vt-demo"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[dependencies]
+ghostty-vt = { version = "=0.9.0", default-features = false }
