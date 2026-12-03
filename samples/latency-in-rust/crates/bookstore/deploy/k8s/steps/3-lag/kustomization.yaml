@@ -1,0 +1,20 @@
+# Step 3 with replication lag: the Tokyo orders replica applies each commit
+# 200 ms after it happened (recovery_min_apply_delay), standing in for a
+# replica that has fallen behind under load. The order history after a
+# checkout waits for the checkout's commit (read-your-writes, Latency 4.4.4).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../3]
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: orders-db-tokyo
+        namespace: bookstore
+      spec:
+        template:
+          spec:
+            containers:
+              - name: postgres
+                args: [postgres, -c, recovery_min_apply_delay=200ms]

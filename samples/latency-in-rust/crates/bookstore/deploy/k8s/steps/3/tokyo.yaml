@@ -1,0 +1,243 @@
+# The Tokyo region: streaming replicas of both databases, cloned from the
+# Virginia primaries through the 140 ms links, and the services that read them.
+#
+# Catalog: the replica sits in the catalog's pod, as the primary does in
+# Virginia since step 2b.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-tokyo
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: catalog-tokyo}
+  template:
+    metadata:
+      labels: {app: catalog-tokyo}
+    spec:
+      initContainers:
+        - name: clone
+          image: postgres:18.6
+          securityContext: {runAsUser: 999, runAsGroup: 999}
+          env:
+            - {name: PRIMARY, value: catalog-db-pacific}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: bookstore-db, key: password}}
+          command:
+            - sh
+            - -c
+            - |
+              until pg_basebackup -h "$PRIMARY" -U bookstore -D "$PGDATA" -R -X stream -c fast; do
+                rm -rf "$PGDATA"; sleep 2
+              done
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql}]
+      containers:
+        - name: catalog
+          image: bookstore:dev
+          command: [catalog, --port, "8080", --pool, "16", --replica, "true", --db, "host=127.0.0.1 port=5432 user=bookstore dbname=catalog"]
+          envFrom: [{configMapRef: {name: bookstore-step}}]
+          env:
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: bookstore-db, key: password}}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 2
+        - name: postgres
+          image: postgres:18.6
+          ports: [{containerPort: 5432}]
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-tokyo
+  namespace: bookstore
+spec:
+  selector: {app: catalog-tokyo}
+  ports: [{port: 8080}]
+---
+# Orders database replica: customers, inventory, carts, orders.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-db-tokyo
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: orders-db-tokyo}
+  template:
+    metadata:
+      labels: {app: orders-db-tokyo}
+    spec:
+      initContainers:
+        - name: clone
+          image: postgres:18.6
+          securityContext: {runAsUser: 999, runAsGroup: 999}
+          env:
+            - {name: PRIMARY, value: orders-db-pacific}
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: bookstore-db, key: password}}
+          command:
+            - sh
+            - -c
+            - |
+              until pg_basebackup -h "$PRIMARY" -U bookstore -D "$PGDATA" -R -X stream -c fast; do
+                rm -rf "$PGDATA"; sleep 2
+              done
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql}]
+      containers:
+        - name: postgres
+          image: postgres:18.6
+          ports: [{containerPort: 5432}]
+          readinessProbe:
+            exec: {command: [pg_isready, -U, bookstore, -d, orders]}
+            periodSeconds: 2
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-db-tokyo
+  namespace: bookstore
+spec:
+  selector: {app: orders-db-tokyo}
+  ports: [{port: 5432}]
+---
+# The replica on its own host in Tokyo: 1 ms round trips, as in Virginia.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-db-tokyo-link
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: orders-db-tokyo-link}
+  template:
+    metadata:
+      labels: {app: orders-db-tokyo-link}
+    spec:
+      containers:
+        - name: link
+          image: bookstore:dev
+          command: [delay-link, --port, "5432", --upstream, "orders-db-tokyo:5432", --rtt-us, "1000", --setup-rtts, "1"]
+          ports: [{containerPort: 5432}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-db-tokyo-link
+  namespace: bookstore
+spec:
+  selector: {app: orders-db-tokyo-link}
+  ports: [{port: 5432}]
+---
+# Stock and orders read from the replica. Writes never reach them: the Tokyo
+# storefront forwards carts and checkouts to Virginia.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-tokyo
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: inventory-tokyo}
+  template:
+    metadata:
+      labels: {app: inventory-tokyo}
+    spec:
+      containers:
+        - name: inventory
+          image: bookstore:dev
+          command: [inventory, --port, "8080", --pool, "8", --replica, "true", --db, "host=orders-db-tokyo-link port=5432 user=bookstore dbname=orders"]
+          envFrom: [{configMapRef: {name: bookstore-step}}]
+          env:
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: bookstore-db, key: password}}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-tokyo
+  namespace: bookstore
+spec:
+  selector: {app: inventory-tokyo}
+  ports: [{port: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-tokyo
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: orders-tokyo}
+  template:
+    metadata:
+      labels: {app: orders-tokyo}
+    spec:
+      containers:
+        - name: orders
+          image: bookstore:dev
+          command: [orders, --port, "8080", --pool, "16", --replica, "true", --db, "host=orders-db-tokyo-link port=5432 user=bookstore dbname=orders"]
+          envFrom: [{configMapRef: {name: bookstore-step}}]
+          env:
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: bookstore-db, key: password}}
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-tokyo
+  namespace: bookstore
+spec:
+  selector: {app: orders-tokyo}
+  ports: [{port: 8080}]
+---
+# The Tokyo storefront: pages from Tokyo, writes to Virginia's storefront.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storefront-tokyo
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: storefront-tokyo}
+  template:
+    metadata:
+      labels: {app: storefront-tokyo}
+    spec:
+      containers:
+        - name: storefront
+          image: bookstore:dev
+          command: [storefront, --port, "8080", --catalog, "http://catalog-tokyo:8080", --inventory, "http://inventory-tokyo:8080", --orders, "http://orders-tokyo:8080", --writes, "http://pacific-link:8080"]
+          envFrom: [{configMapRef: {name: bookstore-step}}]
+          ports: [{containerPort: 8080}]
+          readinessProbe:
+            tcpSocket: {port: 8080}
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storefront-tokyo
+  namespace: bookstore
+spec:
+  selector: {app: storefront-tokyo}
+  ports: [{port: 8080}]

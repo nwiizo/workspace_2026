@@ -1,0 +1,10 @@
+# Step 6: the placement of step 3, and indexes on the orders and the review summary kept by the catalog (chapter 7).
+# The changes are features in src/features.rs, switched on by the step number.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../3]
+configMapGenerator:
+  - name: bookstore-step
+    namespace: bookstore
+    behavior: merge
+    literals: [BOOKSTORE_STEP=6]

@@ -1,0 +1,10 @@
+# Step 3 with replication lag and without read-your-writes: the order history
+# right after a checkout reads whatever the lagging replica has.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../3-lag]
+configMapGenerator:
+  - name: bookstore-step
+    namespace: bookstore
+    behavior: merge
+    literals: [BOOKSTORE_OFF=read-your-writes]

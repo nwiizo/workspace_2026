@@ -1,0 +1,87 @@
+# Delay links between the regions.
+# Tokyo to Virginia: writes forwarded by the Tokyo storefront.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pacific-link
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: pacific-link}
+  template:
+    metadata:
+      labels: {app: pacific-link}
+    spec:
+      containers:
+        - name: link
+          image: bookstore:dev
+          command: [delay-link, --port, "8080", --upstream, "storefront:8080", --rtt-ms, "140", --setup-rtts, "1"]
+          ports: [{containerPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pacific-link
+  namespace: bookstore
+spec:
+  selector: {app: pacific-link}
+  ports: [{port: 8080}]
+---
+# Tokyo to Virginia: the catalog replica streams from the primary through it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-db-pacific
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: catalog-db-pacific}
+  template:
+    metadata:
+      labels: {app: catalog-db-pacific}
+    spec:
+      containers:
+        - name: link
+          image: bookstore:dev
+          command: [delay-link, --port, "5432", --upstream, "catalog-db:5432", --rtt-ms, "140", --setup-rtts, "1"]
+          ports: [{containerPort: 5432}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-db-pacific
+  namespace: bookstore
+spec:
+  selector: {app: catalog-db-pacific}
+  ports: [{port: 5432}]
+---
+# Tokyo to Virginia: the orders replica streams from the primary through it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-db-pacific
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: orders-db-pacific}
+  template:
+    metadata:
+      labels: {app: orders-db-pacific}
+    spec:
+      containers:
+        - name: link
+          image: bookstore:dev
+          command: [delay-link, --port, "5432", --upstream, "orders-db:5432", --rtt-ms, "140", --setup-rtts, "1"]
+          ports: [{containerPort: 5432}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-db-pacific
+  namespace: bookstore
+spec:
+  selector: {app: orders-db-pacific}
+  ports: [{port: 5432}]

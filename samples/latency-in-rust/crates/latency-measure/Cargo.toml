@@ -1,0 +1,10 @@
+[package]
+name = "latency-measure"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Latency sample summaries, eCDF, text histograms, and open-loop pacing shared by the chapter experiments"
+
+[dependencies]
+libc.workspace = true
+thiserror.workspace = true

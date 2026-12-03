@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog
+  namespace: bookstore
+spec:
+  template:
+    spec:
+      containers:
+        - name: catalog
+          command: [catalog, --port, "8080", --pool, "16", --db, "host=127.0.0.1 port=5432 user=bookstore dbname=catalog"]
+        - name: postgres
+          image: postgres:18.6
+          env:
+            - {name: POSTGRES_USER, value: bookstore}
+            - {name: POSTGRES_DB, value: catalog}
+            - name: POSTGRES_PASSWORD
+              valueFrom: {secretKeyRef: {name: bookstore-db, key: password}}
+          ports: [{containerPort: 5432}]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: initdb, mountPath: /docker-entrypoint-initdb.d}
+      volumes:
+        - {name: data, emptyDir: {}}
+        - {name: initdb, configMap: {name: postgres-initdb}}
+---
+# The catalog database is now the sidecar in the catalog's pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-db
+  namespace: bookstore
+spec:
+  selector: {app: catalog}
+---
+$patch: delete
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-db
+  namespace: bookstore
+---
+$patch: delete
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-db-link
+  namespace: bookstore
+---
+$patch: delete
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-db-link
+  namespace: bookstore

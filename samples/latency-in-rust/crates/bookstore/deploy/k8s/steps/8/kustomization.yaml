@@ -1,0 +1,10 @@
+# Step 8: the placement of step 3, and independent calls at the same time, and stock reserved before the payment (chapter 9).
+# The changes are features in src/features.rs, switched on by the step number.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../3]
+configMapGenerator:
+  - name: bookstore-step
+    namespace: bookstore
+    behavior: merge
+    literals: [BOOKSTORE_STEP=8]

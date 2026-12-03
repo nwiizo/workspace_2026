@@ -1,0 +1,12 @@
+[package]
+name = "ch02-modeling"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Chapter 2: Little's law, Amdahl's law, tail latency under fan-out, and coordinated omission"
+
+[dependencies]
+hdrhistogram.workspace = true
+latency-measure.workspace = true
+rand.workspace = true
+tokio.workspace = true

@@ -1,0 +1,9 @@
+# Step 2b: step 2a, and the catalog database moved into the catalog's pod
+# (colocation, Latency 3.5): the catalog reaches it over localhost instead of
+# the 1 ms link to another host. The orders database stays where it was,
+# because four services share it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../2a]
+patches:
+  - path: catalog-colocated.yaml

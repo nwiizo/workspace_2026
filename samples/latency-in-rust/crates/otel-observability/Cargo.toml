@@ -1,0 +1,14 @@
+[package]
+name = "otel-observability"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "OpenTelemetry: what histogram buckets, sampling, and span processors do to the latency you observe (Latency 10.7 and 2.5)"
+
+[dependencies]
+ch02-modeling = { path = "../ch02-modeling" }
+latency-measure.workspace = true
+opentelemetry.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry_sdk.workspace = true
+rand.workspace = true

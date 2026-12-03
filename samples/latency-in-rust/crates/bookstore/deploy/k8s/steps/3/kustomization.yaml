@@ -1,0 +1,19 @@
+# Step 3: a second region in Tokyo next to the customers (Latency chapter 4).
+#
+# Customers reach the Tokyo storefront in 10 ms (the low end of the 10 to
+# 50 ms of last-mile latency in Latency 3.2.1); Tokyo and Virginia are 140 ms
+# apart, so a request forwarded to Virginia still takes the baseline's 150 ms.
+# Tokyo serves product pages, the front page, and order histories from
+# asynchronous streaming replicas of both databases. Carts, checkouts, and
+# the measurement endpoints go to the storefront in Virginia, where the
+# primaries take every write.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../2b, links.yaml, tokyo.yaml]
+configMapGenerator:
+  - name: bookstore-step
+    namespace: bookstore
+    behavior: merge
+    literals: [BOOKSTORE_STEP=3]
+patches:
+  - path: customers-in-tokyo.yaml

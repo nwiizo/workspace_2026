@@ -1,0 +1,11 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customer-link
+  namespace: bookstore
+spec:
+  template:
+    spec:
+      containers:
+        - name: link
+          command: [delay-link, --port, "8080", --upstream, "storefront-tokyo:8080", --rtt-ms, "10", --setup-rtts, "1"]

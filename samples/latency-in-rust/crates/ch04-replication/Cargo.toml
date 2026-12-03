@@ -1,0 +1,10 @@
+[package]
+name = "ch04-replication"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Chapter 4: availability nines, asynchronous, quorum, and synchronous replication latency, read-your-writes, and quorum placement"
+
+[dependencies]
+latency-measure.workspace = true
+rand.workspace = true

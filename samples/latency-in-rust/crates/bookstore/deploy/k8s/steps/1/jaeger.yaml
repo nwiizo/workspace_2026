@@ -1,0 +1,35 @@
+# Jaeger v2 with its default all-in-one configuration: OTLP on 4317 and 4318,
+# the UI and query API on 16686, traces kept in memory.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  namespace: bookstore
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: jaeger}
+  template:
+    metadata:
+      labels: {app: jaeger}
+    spec:
+      containers:
+        - name: jaeger
+          image: jaegertracing/jaeger:2.23.0
+          ports:
+            - {containerPort: 4318}
+            - {containerPort: 16686}
+          readinessProbe:
+            tcpSocket: {port: 4318}
+            periodSeconds: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger
+  namespace: bookstore
+spec:
+  selector: {app: jaeger}
+  ports:
+    - {name: otlp-http, port: 4318}
+    - {name: query, port: 16686}

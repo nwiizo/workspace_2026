@@ -13,11 +13,14 @@ The laboratory. Expect explosions.
 | [ory-keto-verification](./ory-keto-verification/) | Authorization (Zanzibar) verification with Ory Keto | Docker, Ory Keto |
 | [cargo-mutants-sample](./cargo-mutants-sample/) | Mutation testing experiments | Rust, cargo-mutants |
 | [rust-formal-verification](./rust-formal-verification/) | Rust formal verification tool evaluation with executable examples | Rust, Kani, Creusot, Prusti, Verus, Flux |
+| [live-seat-booking](./live-seat-booking/) | ライブの最後の1席をめぐる仮予約・遅い入金・返金を扱う予約API | Rust, Axum, SQLite, Kani |
+| [stock-count-format](./stock-count-format/) | 棚卸し端末の新旧保存形式とロールバック時の読み書き | Rust, Kani |
 | [thirty-seconds-silence](./thirty-seconds-silence/) | Blog sample code: hypothesis-driven problem solving | Python |
 | [tauri](./tauri/) | Hibi - local-only Markdown diary, one file per day | Rust, Tauri 2, TypeScript, Vite |
 | [topcoat](./topcoat/) | Tatami Log - BJJ training notes; Topcoat 0.5 full-stack verification | Rust, Topcoat, Toasty, SQLite |
 | [souther-style-rust](./souther-style-rust/) | Souther-style business model guarantees built with Rust types | Rust, nutype, strum, cargo-mutants, Kani |
 | [fundamentals-of-software-rust](./fundamentals-of-software-rust/) | Executable Rust exercises for Fundamentals of Software Engineering (pricing, composition, orders, transactions, configuration) | Rust, rusqlite (SQLite), thiserror |
+| [latency-in-rust](./latency-in-rust/) | Latency（Pekka Enberg）の主張を実測で確かめる：リトル・アムダールの法則、ファンアウト、協調的省略、メモリ階層、コロケーション、OpenTelemetryのヒストグラムとサンプリング | Rust, Tokio, HdrHistogram, SQLite, OpenTelemetry |
 | [relax-jit](./relax-jit/) | Relax (Rust JIT and live compiler) compared with common Rust build speedups (Cargo book settings, opt-level, linkers, sccache, nextest): edit-run, clean builds, tests, live patching, a value mismatch | Rust, Relax, Cargo, Cranelift, mold, wild |
 | [rust-domain-driven-transformation](./rust-domain-driven-transformation/) | Domain-Driven Transformation: split cinema planning and reservations while preserving the old API and existing data | Rust, thiserror |
 

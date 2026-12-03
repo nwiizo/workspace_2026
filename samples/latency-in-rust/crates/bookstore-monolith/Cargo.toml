@@ -1,0 +1,17 @@
+[package]
+name = "bookstore-monolith"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The online bookstore of Latency (Enberg) as one process: the version measured on a laptop before the store was split into services (see crates/bookstore)"
+
+[dependencies]
+axum.workspace = true
+latency-measure.workspace = true
+rand.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true

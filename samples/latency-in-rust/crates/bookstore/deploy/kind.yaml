@@ -1,0 +1,7 @@
+# A dedicated single-node cluster for the bookstore:
+#   kind create cluster --config crates/bookstore/deploy/kind.yaml
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: bookstore
+nodes:
+  - role: control-plane

@@ -1,0 +1,12 @@
+# Step 0, the baseline. Every step overlay in ../steps/ starts from here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [bookstore.yaml]
+configMapGenerator:
+  # Read by every service: which improvements are on (src/features.rs).
+  - name: bookstore-step
+    namespace: bookstore
+    literals: [BOOKSTORE_STEP=0]
+  - name: postgres-initdb
+    namespace: bookstore
+    files: [replication.sh]

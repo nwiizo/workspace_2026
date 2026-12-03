@@ -1,0 +1,13 @@
+# Step 1: the baseline with a trace of every request (Latency 10.7). Every
+# service sends its spans over OTLP/HTTP to Jaeger in the cluster; no span is
+# sampled away. Only this step traces, so the others measure without its cost.
+#
+#   kubectl --context kind-bookstore -n bookstore port-forward svc/jaeger 16686
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../../base, jaeger.yaml]
+configMapGenerator:
+  - name: bookstore-step
+    namespace: bookstore
+    behavior: merge
+    literals: [OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4318]

@@ -1,0 +1,11 @@
+[package]
+name = "ch05-partitioning"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Chapter 5: key-range versus key-hash partitioning, skewed access, hot-key splitting, and scale-out under load"
+
+[dependencies]
+ch02-modeling = { path = "../ch02-modeling" }
+latency-measure.workspace = true
+rand.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "ch01-basics"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "Chapter 1: latency constants, latency versus throughput, and latency versus energy"
+
+[dependencies]
+latency-measure.workspace = true
+libc.workspace = true
+rand.workspace = true
