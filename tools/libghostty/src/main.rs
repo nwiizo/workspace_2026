@@ -1,9 +1,28 @@
+mod shell;
+mod window;
+
 use std::io::{self, Write};
+use std::process::ExitCode;
 
 use ghostty_vt::fmt::{Format, Formatter, FormatterOptions};
 use ghostty_vt::{Terminal, TerminalOptions};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn main() -> Result<ExitCode> {
+    let mut args = std::env::args_os().skip(1);
+    match (args.next(), args.next()) {
+        (None, None) => window::run(),
+        (Some(arg), None) if arg == "--tty" => shell::run(),
+        (Some(arg), None) if arg == "--demo" => {
+            demo()?;
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => Err("usage: libghostty-vt-demo [--tty | --demo]".into()),
+    }
+}
+
+fn demo() -> Result<()> {
     let mut terminal = Terminal::new(TerminalOptions {
         cols: 32,
         rows: 2,

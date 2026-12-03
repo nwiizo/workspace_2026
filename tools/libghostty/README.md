@@ -1,6 +1,6 @@
 # Rust から libghostty-vt を使う
 
-`libghostty-vt` は、文字や端末制御シーケンスを受け取り、画面に並ぶ文字とカーソルの位置を更新するライブラリです。このサンプルでは、Rust からメモリ上の端末に進捗メッセージを書き、同じ行を更新してから画面を読み出します。
+`cargo run` で「libghostty-vt」という独立したウィンドウが開きます。Rust が疑似端末（PTY）を介してシェルと通信し、`libghostty-vt` が更新した文字・色・カーソルを描画します。
 
 ## 実行
 
@@ -10,14 +10,28 @@ macOS で Rust 1.96 以降と Xcode Command Line Tools を用意し、このデ�
 cargo run --quiet
 ```
 
+ウィンドウにプロンプトが出たら、`pwd` と入力して Return を押してください。`sleep 30` は Ctrl-C で中断でき、`exit` でウィンドウが閉じます。起動するシェルは環境変数 `SHELL` で選び、未設定なら `/bin/sh` を使います。
+
+GUI には eframe を使っています。ウィンドウで受け取ったキー入力を PTY に送り、シェルから返るバイト列を `Terminal::vt_write` に渡します。`RenderState` から各セルの文字と色を取り出して描画し、ウィンドウの大きさに合わせて画面と PTY の行数・列数を更新します。スクロール履歴とマウス操作は対象外です。[ウィンドウの実装](src/window.rs)
+
+今使っているターミナル内で起動するには `cargo run --quiet -- --tty` を使います。こちらはモノクロ表示です。[端末内での実装](src/shell.rs)
+
+通常のテストは `cargo test` で実行できます。デスクトップで `cargo test --test window -- --ignored` を実行すると、標準入力を閉じた状態からウィンドウを開き、PTY 上のシェルの終了コードが返るところまで検証します。
+
+Rust 側には `ghostty-vt` 0.9.0 を使います。macOS では初回ビルド時に依存 crate が Ghostty 公式のビルド済みライブラリ（libghostty-vt 1.0.1）をダウンロードして静的リンクします。初回はネットワーク接続が必要です。[Rust バインディング](https://docs.rs/ghostty-vt/0.9.0+ghostty-vt.1.0.1/ghostty_vt/)
+
+## 制御シーケンスのデモ
+
+固定のバイト列で行の上書きを試すには、次のコマンドを実行します。
+
+```sh
+cargo run --quiet -- --demo
+```
+
 ```text
 Hello from Rust!
 Ready
 ```
-
-Rust 側には `ghostty-vt` 0.9.0 を使います。macOS では初回ビルド時に依存 crate が Ghostty 公式のビルド済みライブラリ（libghostty-vt 1.0.1）をダウンロードして静的リンクします。初回はネットワーク接続が必要です。[Rust バインディング](https://docs.rs/ghostty-vt/0.9.0+ghostty-vt.1.0.1/ghostty_vt/)
-
-## コードの読み方
 
 1. `Terminal::new` で 32 列 × 2 行の端末を作ります。
 2. 最初の `vt_write` で 1 行目に `Hello from Rust!`、2 行目に `Downloading...` を書きます。次の `vt_write` で `\r` がカーソルを行頭へ戻し、`\x1b[K` がそこから行末までを消去します。ここで `Ready` を書くと、元の長い文字列の末尾も消えた状態になります。

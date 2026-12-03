@@ -6,4 +6,7 @@ rust-version = "1.96"
 publish = false
 
 [dependencies]
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "clipboard", "system_fonts", "x11"] }
 ghostty-vt = { version = "=0.9.0", default-features = false }
+pty-process = "0.5.4"
+rustix = { version = "1", features = ["event", "fs", "termios"] }
