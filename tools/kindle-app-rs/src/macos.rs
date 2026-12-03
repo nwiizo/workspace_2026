@@ -173,7 +173,7 @@ pub fn capture_book(options: &AppCaptureOptions) -> Result<AppMetadata> {
         let final_path = options.output.join(&filename);
         let pending_path = options
             .output
-            .join(format!(".{page_number:04}.pending.png"));
+            .join(crate::capture_output::pending_page_name(page_number));
         capture_region(region, &pending_path)?;
         attempts += 1;
 

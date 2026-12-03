@@ -19,6 +19,32 @@ pub struct CropBox {
     pub bottom: u32,
 }
 
+impl CropBox {
+    pub(crate) fn validate(self, width: u32, height: u32, path: &Path) -> Result<()> {
+        ensure!(
+            self.left < self.right && self.top < self.bottom,
+            "crop box must have positive dimensions"
+        );
+        ensure!(
+            self.right <= width && self.bottom <= height,
+            "crop box exceeds image dimensions for {} ({}x{})",
+            path.display(),
+            width,
+            height
+        );
+        Ok(())
+    }
+
+    pub(crate) fn apply(self, image: &DynamicImage) -> DynamicImage {
+        image.crop_imm(
+            self.left,
+            self.top,
+            self.right - self.left,
+            self.bottom - self.top,
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImageSimilarity {
     pub hash_distance: u32,

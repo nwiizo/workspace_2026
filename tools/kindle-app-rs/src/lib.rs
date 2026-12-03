@@ -1,7 +1,10 @@
+mod atomic_file;
 mod capture_output;
 pub mod config;
 pub mod image_ops;
 pub mod macos;
 pub mod metadata;
 pub mod operations;
+mod pdf;
+pub mod transcribe;
 pub mod web;

@@ -1,16 +1,23 @@
+mod position;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use chromiumoxide::browser::Browser;
 use chromiumoxide::keys;
-use chromiumoxide::page::{Page, ScreenshotParams};
+use chromiumoxide::page::Page;
 use chromiumoxide_cdp::cdp::browser_protocol::input::{
-    DispatchKeyEventParams, DispatchKeyEventType,
+    DispatchKeyEventParams, DispatchKeyEventType, DispatchMouseEventParams, DispatchMouseEventType,
+    MouseButton,
 };
-use chromiumoxide_cdp::cdp::browser_protocol::page::CaptureScreenshotFormat;
+use chromiumoxide_cdp::cdp::browser_protocol::page::{
+    CaptureScreenshotFormat, CaptureScreenshotParams,
+};
+use chromiumoxide_cdp::cdp::browser_protocol::target::CreateTargetParams;
 use chrono::Local;
 use clap::ValueEnum;
 use futures::StreamExt;
@@ -18,6 +25,7 @@ use serde::Deserialize;
 use tokio::time::{Instant, sleep};
 
 use crate::metadata::{LocationMetadata, WebMetadata, WebPageMetadata, write_json_atomic};
+use position::{PositionSource, Reader, initial_reader_state};
 
 const DEFAULT_CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 pub const DEFAULT_DEBUG_PORT: u16 = 9445;
@@ -71,30 +79,87 @@ pub struct WebCaptureOptions {
     pub overwrite: bool,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
-struct ReaderState {
-    minimum: Option<i64>,
-    maximum: Option<i64>,
-    current: Option<i64>,
-    top: Option<i64>,
-    bottom: Option<i64>,
-    has_next: bool,
-    #[serde(default)]
-    api_ready: bool,
-}
-
-impl ReaderState {
-    fn progress(self) -> Option<i64> {
-        self.bottom
-            .filter(|value| *value > 0)
-            .or(self.current.filter(|value| *value > 0))
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 struct NavigationKeys {
     forward: &'static str,
     backward: &'static str,
+}
+
+const NEXT_BUTTON: &str = r#"button[aria-label="次のページ"],button[aria-label="Next page" i]"#;
+const PREVIOUS_BUTTON: &str =
+    r#"button[aria-label="前のページ"],button[aria-label="Previous page" i]"#;
+
+#[derive(Clone, Copy)]
+enum Navigation {
+    Renderer,
+    Buttons,
+    Keys(NavigationKeys),
+}
+
+impl Navigation {
+    async fn turn(self, page: &Page, forward: bool) -> Result<()> {
+        match self {
+            Self::Renderer => {
+                page.evaluate("KindleRenderer.nextScreen()")
+                    .await
+                    .context("failed to advance Kindle Web Reader")?;
+            }
+            Self::Buttons => {
+                let selector = if forward {
+                    NEXT_BUTTON
+                } else {
+                    PREVIOUS_BUTTON
+                };
+                // The Reader replaces its buttons during pagination. Resolve the current
+                // screen coordinates without holding a DOM node across protocol calls.
+                let script = format!(
+                    r#"(() => {{
+                    const rect = document.querySelector('{}')?.getBoundingClientRect();
+                    return rect?.width && rect.height
+                        ? [rect.x + rect.width / 2, rect.y + rect.height / 2] : [];
+                }})()"#,
+                    selector
+                );
+                let point = page.evaluate(script).await?.into_value::<Vec<f64>>()?;
+                if let &[x, y] = point.as_slice() {
+                    for kind in [
+                        DispatchMouseEventType::MousePressed,
+                        DispatchMouseEventType::MouseReleased,
+                    ] {
+                        let event = DispatchMouseEventParams::builder()
+                            .r#type(kind)
+                            .x(x)
+                            .y(y)
+                            .button(MouseButton::Left)
+                            .click_count(1)
+                            .build()
+                            .map_err(anyhow::Error::msg)?;
+                        page.execute(event)
+                            .await
+                            .context("failed to click the Kindle page-turn button")?;
+                    }
+                }
+            }
+            Self::Keys(keys) => {
+                press_page_key(page, if forward { keys.forward } else { keys.backward }).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reports whether a page-turn button remains in this direction. Only button
+    /// navigation can tell; the other methods return `None`.
+    async fn has_button(self, page: &Page, forward: bool) -> Option<bool> {
+        let Self::Buttons = self else {
+            return None;
+        };
+        let selector = if forward {
+            NEXT_BUTTON
+        } else {
+            PREVIOUS_BUTTON
+        };
+        Some(page.find_element(selector).await.is_ok())
+    }
 }
 
 pub fn validate_asin(asin: &str) -> Result<String> {
@@ -240,7 +305,13 @@ fn chrome_launch_command(chrome_path: &Path, args: &[String]) -> Command {
 async fn capture_with_browser(browser: &Browser, options: &WebCaptureOptions) -> Result<()> {
     let url = reader_url(&options.asin)?;
     let page = browser
-        .new_page(url)
+        .new_page(
+            CreateTargetParams::builder()
+                .url(url)
+                .background(true)
+                .build()
+                .map_err(anyhow::Error::msg)?,
+        )
         .await
         .context("failed to open a fresh Kindle Web Reader tab")?;
     let mut ready =
@@ -260,18 +331,30 @@ async fn capture_with_browser(browser: &Browser, options: &WebCaptureOptions) ->
             "warning: requested layout could not be selected; continuing with the current layout"
         );
     }
-    let initial_state = reader_state(&page).await?;
+    let initial_state =
+        initial_reader_state(&page, options.start.is_some() || options.end.is_some()).await?;
+    let reader = Reader {
+        page: &page,
+        source: initial_state.source,
+    };
     let minimum = initial_state
         .minimum
         .context("Kindle Reader did not report a minimum position")?;
     let maximum = initial_state
         .maximum
         .context("Kindle Reader did not report a maximum position")?;
-    let use_private_api = initial_state.api_ready;
-    let navigation_keys = if use_private_api {
-        None
+    let use_private_api = reader.source == PositionSource::Renderer;
+    render_frame(&page).await?;
+    // The cover shows only the next button and the last screen only the previous one.
+    // Key events do not reach the background tab, so either button selects buttons.
+    let navigation = if use_private_api {
+        Navigation::Renderer
+    } else if page.find_element(NEXT_BUTTON).await.is_ok()
+        || page.find_element(PREVIOUS_BUTTON).await.is_ok()
+    {
+        Navigation::Buttons
     } else {
-        Some(detect_navigation_keys(&page, options).await?)
+        Navigation::Keys(detect_navigation_keys(&reader, options).await?)
     };
     let start = options.start.unwrap_or(minimum);
     let end = options.end.unwrap_or(maximum);
@@ -287,8 +370,7 @@ async fn capture_with_browser(browser: &Browser, options: &WebCaptureOptions) ->
         crate::capture_output::prepare(&options.output, true)?;
     }
 
-    let actual_start =
-        navigate_to_position(&page, start, use_private_api, navigation_keys, options).await?;
+    let actual_start = navigate_to_position(&reader, start, navigation, options).await?;
     ensure!(
         actual_start <= end,
         "the nearest readable position {actual_start} is after the requested end {end}"
@@ -297,7 +379,7 @@ async fn capture_with_browser(browser: &Browser, options: &WebCaptureOptions) ->
     let mut pages = Vec::new();
     loop {
         wait_for_spinner(&page, Duration::from_secs_f64(options.wait_timeout)).await;
-        let state = reader_state(&page).await?;
+        let state = reader.state().await?;
         if !pages.is_empty() && state.top.is_some_and(|top| top > end) {
             break;
         }
@@ -306,16 +388,8 @@ async fn capture_with_browser(browser: &Browser, options: &WebCaptureOptions) ->
         let destination = options.output.join(&filename);
         let temporary = options
             .output
-            .join(format!(".{page_number:04}.pending.png"));
-        let bytes = page
-            .screenshot(
-                ScreenshotParams::builder()
-                    .format(CaptureScreenshotFormat::Png)
-                    .full_page(false)
-                    .build(),
-            )
-            .await
-            .context("failed to capture the browser viewport")?;
+            .join(crate::capture_output::pending_page_name(page_number));
+        let bytes = capture_viewport(&page).await?;
         fs::write(&temporary, bytes)
             .with_context(|| format!("failed to write screenshot: {}", temporary.display()))?;
         fs::rename(&temporary, &destination)
@@ -353,8 +427,8 @@ async fn capture_with_browser(browser: &Browser, options: &WebCaptureOptions) ->
         let previous = state.progress();
         let mut advanced = false;
         for _ in 0..3 {
-            advance_reader(&page, use_private_api, navigation_keys).await?;
-            if wait_after_navigation(&page, previous, options).await? {
+            navigation.turn(&page, true).await?;
+            if wait_after_navigation(&reader, previous, options).await? {
                 advanced = true;
                 break;
             }
@@ -380,26 +454,28 @@ async fn capture_with_browser(browser: &Browser, options: &WebCaptureOptions) ->
     write_json_atomic(&options.output.join("metadata.json"), &metadata)
 }
 
-async fn advance_reader(
-    page: &Page,
-    use_private_api: bool,
-    navigation_keys: Option<NavigationKeys>,
-) -> Result<()> {
-    if use_private_api {
-        page.evaluate("KindleRenderer.nextScreen()")
-            .await
-            .context("failed to advance Kindle Web Reader")?;
-    } else {
-        press_page_key(
-            page,
-            navigation_keys
-                .context("Reader navigation keys were not detected")?
-                .forward,
-        )
-        .await
-        .context("failed to send the next-page key to Kindle Web Reader")?;
+/// The Reader tab stays in the background, where Chrome renders no frames. A surface
+/// capture makes Chrome render one, so the Reader draws its controls and applies a
+/// pending page turn.
+async fn render_frame(page: &Page) -> Result<()> {
+    capture_viewport(page).await.map(drop)
+}
+
+async fn capture_viewport(page: &Page) -> Result<Vec<u8>> {
+    // Page::screenshot first activates the tab, interrupting typing in other windows.
+    let params = CaptureScreenshotParams::builder()
+        .format(CaptureScreenshotFormat::Png)
+        .from_surface(true)
+        .capture_beyond_viewport(false)
+        .build();
+    let response = match page.execute(params.clone()).await {
+        Err(chromiumoxide::error::CdpError::Timeout) => page.execute(params).await,
+        result => result,
     }
-    Ok(())
+    .context("failed to capture the browser viewport")?;
+    STANDARD
+        .decode(&response.result.data)
+        .context("invalid screenshot data from Chrome")
 }
 
 fn read_saved_metadata(options: &WebCaptureOptions) -> Result<WebMetadata> {
@@ -466,7 +542,7 @@ async fn wait_for_renderer(page: &Page, timeout: Duration) -> bool {
         if renderer_present(page).await {
             dismiss_dialogs(page).await;
         }
-        match reader_state(page).await {
+        match initial_reader_state(page, false).await {
             Ok(_) => return true,
             Err(error) => last_error = Some(error),
         }
@@ -486,101 +562,18 @@ async fn renderer_present(page: &Page) -> bool {
         .unwrap_or(false)
 }
 
-async fn reader_state(page: &Page) -> Result<ReaderState> {
-    const SCRIPT: &str = r#"(() => {
-try {
-const renderer = globalThis.KindleRenderer;
-const finite = value => Number.isFinite(Number(value)) ? Math.trunc(Number(value)) : null;
-const range = renderer.getPagePositionRange?.() ?? {};
-return {
-  minimum: finite(renderer.getMinimumPosition?.()),
-  maximum: finite(renderer.getMaximumPosition?.()),
-  current: finite(renderer.getPosition?.()),
-  top: finite(range.currentTopOfPage),
-  bottom: finite(range.currentBottomOfPage),
-  has_next: Boolean(renderer.hasNextScreen?.()),
-  api_ready: true
-};
-} catch (_) {
-  return {
-    minimum: null,
-    maximum: null,
-    current: null,
-    top: null,
-    bottom: null,
-    has_next: false,
-    api_ready: false
-  };
-}
-})()"#;
-    let state = page
-        .evaluate(SCRIPT)
-        .await
-        .context("failed to read Kindle position")?
-        .into_value::<ReaderState>()
-        .context("Kindle position response had an unexpected shape")?;
-    if state.minimum.is_some() && state.maximum.is_some() {
-        return Ok(state);
-    }
-
-    let text = page
-        .evaluate("document.body?.textContent ?? ''")
-        .await
-        .context("failed to read the visible Kindle location")?
-        .into_value::<String>()
-        .context("Kindle page text had an unexpected shape")?;
-    reader_state_from_text(&text).context(
-        "Kindle position is unavailable; finish Reader prompts in Chrome and keep the book open",
-    )
-}
-
-fn reader_state_from_text(text: &str) -> Option<ReaderState> {
-    let rest = ["位置", "Location"]
-        .into_iter()
-        .find_map(|marker| text.find(marker).map(|index| &text[index + marker.len()..]))?;
-    let mut numbers = Vec::with_capacity(2);
-    let mut digits = String::new();
-    for character in rest.chars() {
-        if character.is_ascii_digit() {
-            digits.push(character);
-        } else if character == ',' && !digits.is_empty() {
-            continue;
-        } else if !digits.is_empty() {
-            numbers.push(digits.parse::<i64>().ok()?);
-            digits.clear();
-            if numbers.len() == 2 {
-                break;
-            }
-        }
-    }
-    if numbers.len() < 2 && !digits.is_empty() {
-        numbers.push(digits.parse::<i64>().ok()?);
-    }
-    let [current, total] = *numbers.first_chunk::<2>()?;
-    if current <= 0 || total <= 0 || current > total {
-        return None;
-    }
-    Some(ReaderState {
-        minimum: Some(1),
-        maximum: Some(total),
-        current: Some(current),
-        top: Some(current),
-        bottom: Some(current),
-        has_next: current < total,
-        api_ready: false,
-    })
-}
-
 async fn detect_navigation_keys(
-    page: &Page,
+    reader: &Reader<'_>,
     options: &WebCaptureOptions,
 ) -> Result<NavigationKeys> {
     for (key, opposite) in [("ArrowRight", "ArrowLeft"), ("ArrowLeft", "ArrowRight")] {
-        let before = reader_state(page)
+        let before = reader
+            .state()
             .await?
             .progress()
             .context("Kindle Reader did not report the current position")?;
-        if let Some(after) = press_key_and_wait(page, key, before, options).await? {
+        press_page_key(reader.page, key).await?;
+        if let Some(after) = wait_for_change(reader, Some(before), options).await? {
             return if after > before {
                 Ok(NavigationKeys {
                     forward: key,
@@ -601,27 +594,29 @@ async fn detect_navigation_keys(
 }
 
 async fn navigate_to_position(
-    page: &Page,
+    reader: &Reader<'_>,
     target: i64,
-    use_private_api: bool,
-    keys: Option<NavigationKeys>,
+    navigation: Navigation,
     options: &WebCaptureOptions,
 ) -> Result<i64> {
-    if use_private_api {
-        let previous = reader_state(page).await?.progress();
-        page.evaluate(format!("KindleRenderer.gotoPosition({target})"))
+    if reader.source == PositionSource::Renderer {
+        let previous = reader.state().await?.progress();
+        reader
+            .page
+            .evaluate(format!("KindleRenderer.gotoPosition({target})"))
             .await
             .context("failed to move to the requested start position")?;
-        wait_after_navigation(page, previous, options).await?;
-        return reader_state(page)
+        wait_after_navigation(reader, previous, options).await?;
+        return reader
+            .state()
             .await?
             .progress()
             .context("Kindle Reader did not report the selected start position");
     }
 
-    let keys = keys.context("Reader navigation keys were not detected")?;
     for attempt in 0..10_000 {
-        let current = reader_state(page)
+        let current = reader
+            .state()
             .await?
             .progress()
             .context("Kindle Reader did not report the current position")?;
@@ -629,12 +624,22 @@ async fn navigate_to_position(
             return Ok(current);
         }
         let moving_forward = target > current;
-        let key = if moving_forward {
-            keys.forward
-        } else {
-            keys.backward
-        };
-        let Some(next) = press_key_and_wait(page, key, current, options).await? else {
+        let mut moved = None;
+        for _ in 0..3 {
+            navigation.turn(reader.page, moving_forward).await?;
+            render_frame(reader.page).await?;
+            moved = wait_for_change(reader, Some(current), options).await?;
+            if moved.is_some() {
+                break;
+            }
+        }
+        let Some(next) = moved else {
+            // The first and last screens lack a button in that direction. A remaining
+            // button means the Reader ignored the turns, and starting here would skip pages.
+            ensure!(
+                navigation.has_button(reader.page, moving_forward).await != Some(true),
+                "Kindle Reader stayed at position {current} instead of moving toward {target}"
+            );
             return Ok(current);
         };
         ensure!(
@@ -651,23 +656,21 @@ async fn navigate_to_position(
     bail!("could not reach Kindle position {target} within 10000 page turns")
 }
 
-async fn press_key_and_wait(
-    page: &Page,
-    key: &str,
-    previous: i64,
+async fn wait_for_change(
+    reader: &Reader<'_>,
+    previous: Option<i64>,
     options: &WebCaptureOptions,
 ) -> Result<Option<i64>> {
-    press_page_key(page, key)
-        .await
-        .with_context(|| format!("failed to send {key} to Kindle Web Reader"))?;
     let deadline = Instant::now() + Duration::from_secs_f64(options.wait_timeout);
     while Instant::now() < deadline {
-        if let Ok(state) = reader_state(page).await
+        if let Ok(state) = reader.state().await
             && let Some(current) = state.progress()
-            && current != previous
+            && Some(current) != previous
         {
             sleep(Duration::from_millis(300)).await;
-            return Ok(Some(current));
+            if reader.state().await?.progress() == Some(current) {
+                return Ok(Some(current));
+            }
         }
         sleep(Duration::from_millis(100)).await;
     }
@@ -697,7 +700,7 @@ async fn press_page_key(page: &Page, key: &str) -> Result<()> {
 }
 
 async fn wait_after_navigation(
-    page: &Page,
+    reader: &Reader<'_>,
     previous: Option<i64>,
     options: &WebCaptureOptions,
 ) -> Result<bool> {
@@ -706,15 +709,8 @@ async fn wait_after_navigation(
         sleep(timeout).await;
         return Ok(true);
     }
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if let Ok(state) = reader_state(page).await
-            && (previous.is_none() || state.progress() != previous)
-        {
-            sleep(Duration::from_millis(300)).await;
-            return Ok(true);
-        }
-        sleep(Duration::from_millis(100)).await;
+    if wait_for_change(reader, previous, options).await?.is_some() {
+        return Ok(true);
     }
     if options.wait_strategy == WaitStrategy::Hybrid {
         sleep(Duration::from_millis(500)).await;
@@ -814,10 +810,52 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use super::{
-        chrome_launch_args, chrome_launch_command, profile_is_default_or_nested,
-        reader_state_from_text,
-    };
+    #[tokio::test]
+    #[ignore = "requires local Google Chrome"]
+    async fn background_page_turn_and_capture_preserve_the_active_tab() -> anyhow::Result<()> {
+        use chromiumoxide::{Browser, BrowserConfig};
+        use futures::StreamExt;
+        let profile = tempdir()?;
+        let config = BrowserConfig::builder()
+            .chrome_executable(super::DEFAULT_CHROME)
+            .new_headless_mode()
+            .user_data_dir(profile.path())
+            .build()
+            .map_err(anyhow::Error::msg)?;
+        let (mut browser, mut handler) = Browser::launch(config).await?;
+        let events = tokio::spawn(async move { while handler.next().await.is_some() {} });
+        let reader = browser.new_page("about:blank").await?;
+        reader.set_content(r#"<body style="background:red"><button aria-label="Next page" onclick="document.body.style.background='blue'">Next</button></body>"#).await?;
+        let other = browser.new_page("about:blank").await?;
+        other.set_content("<input id='work'>").await?;
+        other.bring_to_front().await?;
+        other
+            .evaluate("document.querySelector('input').focus()")
+            .await?;
+        let before = super::capture_viewport(&reader).await?;
+        super::Navigation::Buttons.turn(&reader, false).await?; // no previous button on the cover
+        super::Navigation::Buttons.turn(&reader, true).await?;
+        let after = super::capture_viewport(&reader).await?;
+        let focused = other.evaluate("document.visibilityState === 'visible' && document.hasFocus() && document.activeElement.id === 'work'")
+            .await?.into_value::<bool>()?;
+        browser.close().await?;
+        events.abort();
+
+        assert!(
+            focused,
+            "capturing the reader stole focus from the active input"
+        );
+        for (png, expected) in [(before, [255, 0, 0]), (after, [0, 0, 255])] {
+            let image = image::load_from_memory(&png)?.to_rgb8();
+            assert_eq!(
+                image.get_pixel(image.width() / 2, image.height() / 2).0,
+                expected
+            );
+        }
+        Ok(())
+    }
+
+    use super::{chrome_launch_args, chrome_launch_command, profile_is_default_or_nested};
 
     #[test]
     fn normal_chrome_launch_args_do_not_advertise_automation() {
@@ -867,22 +905,6 @@ mod tests {
                 "--remote-debugging-port=9445"
             ]
         );
-    }
-
-    #[test]
-    fn visible_location_text_is_a_fallback_when_the_private_api_is_unavailable() {
-        let japanese = reader_state_from_text(
-            "ヒトとＡＩ (岩波新書)\n位置1039/2352  ●  41%\n読書速度を学習中...",
-        )
-        .unwrap();
-        let english = reader_state_from_text("Location 1,028 of 2,352 41%").unwrap();
-
-        assert_eq!(japanese.current, Some(1039));
-        assert_eq!(japanese.maximum, Some(2352));
-        assert!(japanese.has_next);
-        assert!(!japanese.api_ready);
-        assert_eq!(english.current, Some(1028));
-        assert_eq!(english.maximum, Some(2352));
     }
 
     #[test]

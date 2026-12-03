@@ -3,7 +3,7 @@ use std::path::Path;
 use kindle_capture::config::{Config, expand_tilde};
 use kindle_capture::image_ops::Region;
 use kindle_capture::macos::{NextKey, scale_region};
-use kindle_capture::metadata::WebMetadata;
+use kindle_capture::metadata::{WebMetadata, write_json_atomic};
 use kindle_capture::web::{Layout, WaitStrategy};
 
 #[test]
@@ -112,4 +112,18 @@ fn web_metadata_keeps_the_original_top_level_shape() {
     assert_eq!(value["total_pages"], 0);
     assert!(value.get("source").is_none());
     assert!(value.get("schema_version").is_none());
+}
+
+#[test]
+fn metadata_preserves_neighboring_partial_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("metadata.json");
+    let partial = directory.path().join(".metadata.json.partial");
+    std::fs::write(&partial, b"keep").unwrap();
+
+    write_json_atomic(&path, &"first").unwrap();
+    write_json_atomic(&path, &"second").unwrap();
+
+    assert_eq!(std::fs::read_to_string(path).unwrap(), r#""second""#);
+    assert_eq!(std::fs::read(partial).unwrap(), b"keep");
 }

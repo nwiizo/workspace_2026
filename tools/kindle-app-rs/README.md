@@ -1,6 +1,6 @@
 # kindle-capture
 
-Kindle Web ReaderまたはKindle macOSアプリの表示をページ画像として保存し、PDF化するRust製CLIです。
+Kindle Web ReaderまたはKindle macOSアプリの表示をページ画像として保存し、文字起こしやPDF化を行うRust製CLIです。
 [tsunoda-s-ft/kindle-app](https://github.com/tsunoda-s-ft/kindle-app) の公開されている動作を参考に、コードは流用せずRustで組み直しています。
 
 ## 実装方針
@@ -12,7 +12,7 @@ Kindle Web ReaderまたはKindle macOSアプリの表示をページ画像とし
 - 既存画像の上書き時は以前のキャプチャを `.capture-backup/` へ退避する
 - 重複画像は即削除せず、明示的に適用した場合も `.dedupe-trash/` へ移動する
 
-Web Readerでは、利用できる場合は非公開の`KindleRenderer` APIを使います。現在のReaderのようにAPIが初期化されない場合は、画面上の位置表示と左右キーへ自動的に切り替えます。最初のキー操作で本の進行方向を判定するため、縦書き・横書きの違いを固定値で扱いません。Amazon側の画面変更に強いのはmacOSアプリを使う`app`です。
+Web Readerでは、利用できる場合は`KindleRenderer` APIを使います。APIが読書位置を返さない場合は、画面上の「次のページ」「前のページ」ボタンでページをめくります。ボタンが見つからない場合は左右キーを試し、本の進行方向を判定します。全冊を取得するときは読書スライダーを優先するので、表紙と本文で「位置」と「ページ」の表示が切り替わる本でも、同じ単位で進捗を記録できます。
 
 ## 前提条件
 
@@ -66,7 +66,9 @@ kindle-capture web --asin B0DSKPTJM5 --debug-port 9555
 
 キャプチャが終わってもChromeは閉じません。次の書籍でも同じウィンドウを使えます。
 
-`--start`を省略すると、位置表示とページ送りキーを使って先頭まで戻してから取得します。非公開APIを使えない本では、末尾で位置が変わらない場合に3回までページ送りを再試行して終了します。
+Readerタブはバックグラウンドで開きます。ページ送りと画像取得はそのタブ宛てに実行するため、キャプチャ中も別のタブやアプリに入力を続けられます。初回ログインが必要なときは、専用ChromeのReaderタブを選んでください。
+
+`--start` を省略すると、先頭まで戻してから取得します。非公開APIを使えない本では、ページ送りを3回試しても読書位置が変わらなければ取得を終了します。
 
 既定のプロファイルは次の場所です。
 
@@ -78,6 +80,8 @@ Chrome 136以降は通常のChromeデータディレクトリに対するリモ�
 
 部分取得やページ上限も指定できます。
 
+`--start` または `--end` を指定すると、Readerの位置番号を優先します。ページ番号だけが表示される本では、読書スライダーの先頭を1とした位置を使います。この値は紙の本のページ番号とは異なります。書籍全体の位置の範囲は `metadata.json` の `position_range` で確認できます。
+
 ```console
 kindle-capture web \
   --asin B0DSKPTJM5 \
@@ -86,13 +90,26 @@ kindle-capture web \
   --max-pages 20
 ```
 
+## Web Readerの本文を文字に起こす
+
+Readerが本文を画像で表示する本は、キャプチャした画像にローカルのTesseractでOCRをかけます。縦書きの日本語では `tesseract --list-langs` に `jpn_vert` があることを確認してください。モデルを別のディレクトリに置いた場合は `--tessdata-dir` で指定できます。
+
+```console
+kindle-capture web --asin B09BDX249Y
+kindle-capture transcribe --input ./kindle-captures/B09BDX249Y --output book.md
+```
+
+ヘッダーやページ送りボタンも映っている場合は、保存したPNGで本文領域を確認し、`--crop 左,上,右,下` をピクセル単位で指定します。横書きには `--lang jpn --psm 6`、英語には `--lang eng --psm 6` を使えます。
+
+Markdownの見出しは元画像のファイル名です。表紙、図版、ルビ、縦横が混在する箇所は誤認識しやすいため、該当画像と照合できます。OCRをやり直す場合は保存済み画像から `transcribe` だけを実行できます。
+
 ## PDF生成
 
 ```console
 kindle-capture pdf --input ./kindle-captures/B0DSKPTJM5
 ```
 
-リサイズ時だけJPEGへ変換し、`--quality` を適用します。`--resize 1.0` ではPNGをそのままPDFへ埋め込みます。
+既定の `--resize 1.0` では、PNGの画素数・色・透明度を保ってPDFに保存します。リサイズ時だけ `--quality` で指定した品質のJPEGに変換します。PDF生成には `lopdf` を使い、各ページの画像を圧縮してから次のページを読み込みます。
 
 ```console
 kindle-capture pdf \

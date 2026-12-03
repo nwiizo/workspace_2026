@@ -6,6 +6,7 @@ use kindle_capture::config::{Config, expand_tilde};
 use kindle_capture::image_ops::{parse_crop_box, parse_region, sanitize_book_name};
 use kindle_capture::macos::{AppCaptureOptions, NextKey, capture_book as capture_app};
 use kindle_capture::operations::{DuplicateThresholds, create_pdf, dedupe_tail, trim_images};
+use kindle_capture::transcribe::TranscribeOptions;
 use kindle_capture::web::{
     DEFAULT_DEBUG_PORT, Layout, WaitStrategy, WebCaptureOptions, capture_book as capture_web,
     validate_asin,
@@ -15,7 +16,7 @@ use kindle_capture::web::{
 #[command(
     name = "kindle-capture",
     version,
-    about = "Capture Kindle pages on macOS and turn screenshots into PDFs"
+    about = "Capture Kindle pages, transcribe screenshots, and create PDFs"
 )]
 struct Cli {
     /// YAML settings. If omitted, ./config.yaml is read when present.
@@ -34,6 +35,8 @@ enum Command {
     App(AppArgs),
     /// Convert page_*.png screenshots to a PDF.
     Pdf(PdfArgs),
+    /// Transcribe page_*.png screenshots to Markdown with local Tesseract OCR.
+    Transcribe(TranscribeOptions),
     /// Crop page_*.png screenshots into a new directory.
     Trim(TrimArgs),
     /// Find trailing duplicate pages; use --apply to move them to recovery storage.
@@ -206,6 +209,14 @@ fn run(cli: Cli) -> Result<()> {
             .block_on(run_web(args, &config)),
         Command::App(args) => run_app(args, &config),
         Command::Pdf(args) => run_pdf(args, &config),
+        Command::Transcribe(options) => {
+            let pages = options.write_transcript()?;
+            println!(
+                "Transcribed {pages} screens to {}",
+                options.output.display()
+            );
+            Ok(())
+        }
         Command::Trim(args) => run_trim(args, &config),
         Command::DedupeTail(args) => run_dedupe(args, &config),
     }

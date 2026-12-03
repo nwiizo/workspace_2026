@@ -1,18 +1,15 @@
 use std::collections::HashSet;
 use std::fs;
-use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use chrono::Local;
-use image::codecs::jpeg::JpegEncoder;
-use image::imageops::FilterType;
-use printpdf::{Mm, Op, PdfDocument, PdfPage, PdfSaveOptions, RawImage, XObjectTransform};
 use serde_json::{Value, json};
 
 pub use crate::image_ops::DuplicateThresholds;
 use crate::image_ops::{CropBox, compare_image_files, is_duplicate, list_page_images};
 use crate::metadata::write_json_atomic;
+pub use crate::pdf::{PdfSummary, create_pdf};
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct TrimSummary {
@@ -24,12 +21,6 @@ pub struct TrimSummary {
 pub struct DedupeSummary {
     pub duplicates: Vec<PathBuf>,
     pub applied: bool,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub struct PdfSummary {
-    pub pages: usize,
-    pub output: PathBuf,
 }
 
 pub fn trim_images(
@@ -63,7 +54,7 @@ pub fn trim_images(
     for path in &pages {
         let (width, height) = image::image_dimensions(path)
             .with_context(|| format!("failed to inspect image: {}", path.display()))?;
-        validate_crop(crop, width, height, path)?;
+        crop.validate(width, height, path)?;
         original_size.get_or_insert((width, height));
     }
 
@@ -72,12 +63,7 @@ pub fn trim_images(
     for path in &pages {
         let image = image::open(path)
             .with_context(|| format!("failed to open image: {}", path.display()))?;
-        let cropped = image.crop_imm(
-            crop.left,
-            crop.top,
-            crop.right - crop.left,
-            crop.bottom - crop.top,
-        );
+        let cropped = crop.apply(&image);
         let destination = output.join(
             path.file_name()
                 .context("page image does not have a file name")?,
@@ -197,119 +183,6 @@ pub fn dedupe_tail(
     })
 }
 
-pub fn create_pdf(
-    input: &Path,
-    output: &Path,
-    resize: f32,
-    quality: u8,
-    overwrite: bool,
-) -> Result<PdfSummary> {
-    ensure!(
-        (0.1..=1.0).contains(&resize),
-        "resize must be between 0.1 and 1.0"
-    );
-    ensure!(
-        (1..=100).contains(&quality),
-        "quality must be between 1 and 100"
-    );
-    if output.exists() && !overwrite {
-        bail!(
-            "output already exists; pass --overwrite to replace it: {}",
-            output.display()
-        );
-    }
-    let pages = list_page_images(input)?;
-    ensure!(
-        !pages.is_empty(),
-        "no page_*.png images found in {}",
-        input.display()
-    );
-
-    let mut document = PdfDocument::new(
-        input
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("Kindle capture"),
-    );
-    let mut pdf_pages = Vec::with_capacity(pages.len());
-    let mut warnings = Vec::new();
-    const DPI: f32 = 96.0;
-
-    for path in &pages {
-        let bytes = if resize < 1.0 {
-            let image = image::open(path)
-                .with_context(|| format!("failed to open image: {}", path.display()))?;
-            let width = ((image.width() as f32 * resize).round() as u32).max(1);
-            let height = ((image.height() as f32 * resize).round() as u32).max(1);
-            let resized = image
-                .resize_exact(width, height, FilterType::Lanczos3)
-                .to_rgb8();
-            let mut bytes = Cursor::new(Vec::new());
-            JpegEncoder::new_with_quality(&mut bytes, quality)
-                .encode_image(&resized)
-                .with_context(|| format!("failed to encode resized image: {}", path.display()))?;
-            bytes.into_inner()
-        } else {
-            fs::read(path).with_context(|| format!("failed to read image: {}", path.display()))?
-        };
-
-        let raw = RawImage::decode_from_bytes(&bytes, &mut warnings)
-            .map_err(anyhow::Error::msg)
-            .with_context(|| format!("failed to decode image for PDF: {}", path.display()))?;
-        let width = raw.width;
-        let height = raw.height;
-        let image_id = document.add_image(&raw);
-        let operation = Op::UseXobject {
-            id: image_id,
-            transform: XObjectTransform {
-                dpi: Some(DPI),
-                ..Default::default()
-            },
-        };
-        pdf_pages.push(PdfPage::new(
-            Mm(width as f32 / DPI * 25.4),
-            Mm(height as f32 / DPI * 25.4),
-            vec![operation],
-        ));
-    }
-
-    if let Some(parent) = output
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(parent).with_context(|| {
-            format!(
-                "failed to create PDF output directory: {}",
-                parent.display()
-            )
-        })?;
-    }
-    let bytes = document
-        .with_pages(pdf_pages)
-        .save(&PdfSaveOptions::default(), &mut warnings);
-    let temporary = temporary_path(output);
-    fs::write(&temporary, bytes)
-        .with_context(|| format!("failed to write temporary PDF: {}", temporary.display()))?;
-    fs::rename(&temporary, output)
-        .with_context(|| format!("failed to finalize PDF: {}", output.display()))?;
-
-    Ok(PdfSummary {
-        pages: pages.len(),
-        output: output.to_owned(),
-    })
-}
-
-fn validate_crop(crop: CropBox, width: u32, height: u32, path: &Path) -> Result<()> {
-    ensure!(
-        crop.right <= width && crop.bottom <= height,
-        "crop box exceeds image dimensions for {} ({}x{})",
-        path.display(),
-        width,
-        height
-    );
-    Ok(())
-}
-
 fn ensure_directory_is_new_or_empty(path: &Path) -> Result<()> {
     if !path.exists() {
         return Ok(());
@@ -380,12 +253,4 @@ fn update_capture_metadata(input: &Path, removed: &[PathBuf]) -> Result<()> {
     let remaining_pages = list_page_images(input)?.len();
     metadata["total_pages"] = json!(remaining_pages);
     write_json_atomic(&path, &metadata)
-}
-
-fn temporary_path(path: &Path) -> PathBuf {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("output");
-    path.with_file_name(format!(".{file_name}.partial"))
 }

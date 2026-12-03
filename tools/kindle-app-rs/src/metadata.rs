@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -71,19 +70,10 @@ pub struct AppMetadata {
 }
 
 pub fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<()> {
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("metadata.json");
-    let temporary = path.with_file_name(format!(".{file_name}.partial"));
-    let bytes = serde_json::to_vec_pretty(value).context("failed to serialize metadata")?;
-    fs::write(&temporary, bytes).with_context(|| {
-        format!(
-            "failed to write temporary metadata: {}",
-            temporary.display()
-        )
-    })?;
-    fs::rename(&temporary, path)
-        .with_context(|| format!("failed to finalize metadata: {}", path.display()))?;
-    Ok(())
+    crate::atomic_file::write(path, true, |file| {
+        let mut writer = std::io::BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut writer, value).context("failed to serialize metadata")?;
+        std::io::Write::flush(&mut writer)?;
+        Ok(())
+    })
 }
