@@ -65,6 +65,21 @@ mod verification {
     }
 
     #[kani::proof]
+    fn rounding_rules_can_disagree() {
+        let price: u16 = kani::any();
+        let raw: u8 = kani::any();
+        let Some(rate) = DiscountRate::new(raw) else {
+            return;
+        };
+        let total = u32::from(apply_discount(price, rate));
+        let price = u32::from(price);
+        let percent = u32::from(raw);
+        let rounded_discount = price * percent / 100;
+        let alternative_total = price - rounded_discount;
+        kani::cover!(alternative_total != total, "rounding rules disagree");
+    }
+
+    #[kani::proof]
     fn detects_off_by_one_constructor() {
         let raw = kani::any::<u8>();
         kani::assume(raw > 100);
@@ -107,6 +122,38 @@ mod tests {
             panic!("25 must be a valid discount rate");
         };
         assert_eq!(apply_discount(1_000, rate), 750);
+        let price = 1_000_u32;
+        assert_eq!(price - price * u32::from(rate.value()) / 100, 750);
+    }
+
+    #[test]
+    fn rounds_the_final_price_down_to_the_yen() {
+        let rate = DiscountRate::new(10).unwrap();
+        let price = 199;
+        assert_eq!(apply_discount(price, rate), 179);
+        assert_eq!(price - price * u16::from(rate.value()) / 100, 180);
+
+        // Two line items versus one receipt: the rounding unit is part of the policy.
+        assert_eq!(2 * apply_discount(105, rate), 188);
+        assert_eq!(apply_discount(210, rate), 189);
+    }
+
+    #[test]
+    fn rounding_rules_differ_by_one_yen_exactly_when_the_discount_is_fractional() {
+        for raw in 0..=100 {
+            let rate = DiscountRate::new(raw).unwrap();
+            for price in 0..=u16::MAX {
+                let total = u32::from(apply_discount(price, rate));
+                let price = u32::from(price);
+                let numerator = price * (100 - u32::from(raw));
+                assert!(100 * total <= numerator && numerator < 100 * (total + 1));
+
+                let discount_numerator = price * u32::from(raw);
+                let alternative = price - discount_numerator / 100;
+                let fractional = !discount_numerator.is_multiple_of(100);
+                assert_eq!(alternative - total, u32::from(fractional));
+            }
+        }
     }
 
     proptest! {

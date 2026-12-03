@@ -1,6 +1,6 @@
 # Kani Discount Verification
 
-`DiscountRate` の境界条件と割引計算の整数安全性を Kani 0.67.0 で検証するサンプルです。
+`DiscountRate` の境界条件、割引計算の整数安全性、丸める順序による差をKani 0.68.0で検証するサンプルです。
 
 ## 通常の Rust 品質ゲート
 
@@ -13,6 +13,13 @@ cargo test --all --all-targets
 通常のunit testに加え、Proptest 1.11.0で同じ事後条件を256ケース検査します。これは生成した入力を試すテストであり、入力範囲の網羅を証明するものではありません。`failing` featureには、意図的に壊した実装から反例を縮小するignored testも置いています。
 
 ## Kani
+
+請求額の端数を切り捨てる実装と、値引き額を切り捨ててから引く変更案も比較できます。199円の10%引きでは179円と180円に分かれます。Kani 0.68.0で次の検証を実行します。
+
+```sh
+cargo kani -p kani-discount-verification --exact --harness verification::rounding_rules_can_disagree
+cargo test -p kani-discount-verification rounding_rules_differ_by_one_yen_exactly_when_the_discount_is_fractional
+```
 
 正しい実装だけを検証します。
 
@@ -42,12 +49,9 @@ cargo kani --harness detects_intermediate_overflow
 
 ## 実測結果
 
-Apple Silicon上のKani 0.67.0で、正例3 harnessは1.34秒で成功しました。誤例は1.37秒で失敗し、concrete playbackから次の入力を得ました。
+Kani 0.68.0で境界値と整数安全性の3本が成功し、丸め方を比較する4本目では「答えが違う入力がある」という `cover!` が `SATISFIED` になりました。検証スクリプトはこの到達結果に加え、意図的な誤例が割引率の境界違反と乗算のオーバーフローでそれぞれ失敗したことを診断メッセージで確認します。
 
-- constructorの境界誤り: `raw = 101`
-- `u16`中間乗算のoverflow: `price = 2024`, `discount = 0`
-
-通常のRust testは、domain 2件、property test 1件、Axum integration 2件の計5件です。
+Rustのテストでは全6,619,136組で切り捨ての不等式と2通りの丸め方の差を照合します。テストはドメイン4件、Proptest 1件、Axumの結合テスト2件です。
 
 Axumサービスも同じdomain crateを呼びます。
 

@@ -2,6 +2,10 @@
 
 Rust向け形式検証ツールを、同じ料金計算とAxumサービスで実測したサンプルです。2026-07-15にApple Silicon macOSで、正例の受理、誤例の拒否、通常のCargo workflowとの共存を確認しました。
 
+## Leanとの比較
+
+同じ割引計算をLeanと比較する例は [Discount.lean](lean/Discount.lean) にあります。elanがある環境で `cd lean`、`lean Discount.lean` の順に実行すると、指定版のLeanで「すべての自然数価格と0〜100の整数の割引率について、請求額は元の価格以下」を検査できます。Rustの固定幅整数でのオーバーフローは、下記のKaniサンプルで確かめます。
+
 ## サービスの検証境界
 
 対象は`DiscountRate`と`apply_discount`からなる純粋なドメインcrateです。
@@ -29,6 +33,8 @@ HTTP、JSON、status codeは証明対象に含めません。採用候補のKani
 計測時間はこの端末での1回の実行値であり、性能比較のbenchmarkではありません。導入時に待つ時間の規模を知るための記録です。
 
 以下の比較表は2026-07-15の計測結果です。Fluxは2026-11-02に更新・再検証しており、現在の環境と結果は[FluxのREADME](flux/README.md)に記載しています。
+
+割引計算のサンプルはKani 0.68.0でも再検証しました。端数を丸める順序で請求額が変わる例と、その再現手順は[KaniのREADME](kani/README.md)にあります。
 
 ## 結果
 
