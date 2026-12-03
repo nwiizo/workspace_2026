@@ -1,0 +1,19 @@
+[Unit]
+Description=Pre-write initial ISUReal image bodies into the derived cache (manual, between benchmarks)
+After=network-online.target
+ConditionPathIsDirectory=/home/isucon/webapp/imgcache
+
+[Service]
+Type=oneshot
+User=isucon
+Group=isucon
+WorkingDirectory=/home/isucon/webapp/rust
+EnvironmentFile=/home/isucon/env.sh
+# R02：未キャッシュの初期画像 約9GB を走行の合間に分けて書く。空き8GiBを残して止まり、再実行で続き（exit 2 は上限到達）
+ExecStart=/home/isucon/webapp/rust/cache-warm --apply --cache-dir /home/isucon/webapp/imgcache --max-bytes 4294967296
+SuccessExitStatus=2
+Nice=10
+TimeoutStartSec=300
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/isucon/webapp/imgcache

@@ -1,0 +1,69 @@
+[package]
+name = "isureal"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# 計測をビルドで付け外しする（利用者の依頼、E557）。既定は付ける（従来どおり）。
+# 外すビルド：`ISUREAL_MEASURE=0 tools/remote-build.sh`（= cargo の --no-default-features）。
+# measure を外すと、段階時間（phase：記録と 1 秒ごとの出力）と census（memory census の行・タスクの数え）が何もしなくなる。
+# 応答・認可・永続化の動作は変わらない。perf の呼び出し履歴用のフレームポインタは `ISUREAL_FRAME_POINTERS=1`（remote-build.sh）。
+[features]
+default = ["measure"]
+measure = []
+# Keep this feature on for both PGO training and profile-use builds.
+pgo = ["tokio/signal"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(pgo_instrumented)'] }
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+bigdecimal = "0.4"
+bytes = "1"
+caseless = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+crc32fast = "1"
+futures-util = "0.3"
+hex = "0.4"
+hmac = "0.12"
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+libc = "0.2"
+jpeg-decoder = { version = "0.3", default-features = false }
+mimalloc = { version = "0.1", default-features = false }
+memchr = "2"
+multer = "3"
+percent-encoding = "2"
+regex = "1"
+foldhash = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = { version = "0.10", features = ["asm", "compress"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "macros", "chrono", "bigdecimal"] }
+subtle = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "process", "time", "fs", "io-util"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["catch-panic"] }
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4", "v7"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "test-util"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+# perf でシンボルを読めるようにする（最適化は既定のまま）
+strip = "none"
+
+# 試験の走行用（tools/deploy.sh の既定）。fat LTO の release は1回2分半〜4分で走行間を空けていたので、thin LTO で短くする。
+# 最終の走行は ISUREAL_BUILD_PROFILE=release tools/deploy.sh app で fat に戻す。
+[profile.trial]
+inherits = "release"
+lto = "thin"
+codegen-units = 16

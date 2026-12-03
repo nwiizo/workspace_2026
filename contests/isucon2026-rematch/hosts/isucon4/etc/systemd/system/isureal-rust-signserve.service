@@ -1,0 +1,27 @@
+[Unit]
+Description=isureal signature-only service on asia2 for asia1 image GET verify misses (A2', Nice 0)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=isucon
+Group=isucon
+WorkingDirectory=/home/isucon/webapp/rust
+EnvironmentFile=/home/isucon/env.sh
+# A2' の見直し（implementer、main 了承「A1 の後で」）：asia1 の画像 GET の検査で表・キャッシュに無い組の HMAC×1000 を、
+# asia2 のアプリ（Nice=10、PG と同居）の :9091 ではなく、この Nice=0 の別プロセスの :9092 で計算する。E479・E480 で
+# :9091 は平均 9.2ms、断り 582 件・失敗 935 件。同じバイナリを localhost の待受だけで起こし、DB は最小（使わない）。
+# 署名の表（約 100MB）は読まない（検査で外れる組は表に無い。asia2 のメモリを増やさない）。
+# `tools/deploy.sh unit` が isureal-rust-*.service として置き、enable・restart する。撤回は asia1 の ISUREAL_SIGN_VERIFY_REMOTE を
+# :9091 に戻して deploy unit、このファイルを消して `systemctl disable --now isureal-rust-signserve`
+# E567（implementer の K6 11ae488）：署名の検査の外れを AVX2 で 8 本束ねて計算する（実機で 8 本 69.0→12.1ms）。撤回は ExecStart の ISUREAL_SIGN_BATCH=1 を外して deploy unit
+Nice=0
+# E856（E855 の最終盤：asia2 の CPU 94%・空き 6%、PG の post_tx 0.5〜1.7 秒・画像の行の commit 0.5〜1.1 秒で asia の投稿が遅れた。ディスクは 29%）：
+# 署名の計算は asia1 が届かなければ手元で計算する背景の仕事なので、混み合う時は PG・blob に CPU を譲る（欧米の sigcache と同じ）。撤回はこの 3 行を外して deploy unit
+CPUWeight=idle
+ExecStart=/usr/bin/env ISUREAL_REGION=asia ISUREAL_LISTEN=127.0.0.1:8093 ISUREAL_DB_HOST=127.0.0.1 ISUREAL_DB_MAX_CONNS=1 ISUREAL_LOG_LEVEL=error ISUREAL_DB_SSLMODE=disable ISUREAL_SIGN_CACHE_DIR=/nonexistent-signserve ISUREAL_JPEG_SERVE=192.168.4.10:9092 ISUREAL_JPEG_ALLOW=192.168.1.10 ISUREAL_SIGN_SERVE_LIMIT=3 ISUREAL_SIGN_SERVE_QUEUE_MS=10 ISUREAL_SIGN_BATCH=1 /home/isucon/webapp/rust/isureal
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,3 @@
+# Keep the archived lockfile and PostgreSQL config directories in this snapshot.
+!/webapp/rust/Cargo.lock
+!/hosts/isucon*/etc/postgresql/*/main/

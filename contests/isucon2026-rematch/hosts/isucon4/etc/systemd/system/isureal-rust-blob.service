@@ -1,0 +1,50 @@
+[Unit]
+Description=ISUreal durable image body store (A7) on asia2 (implementer: moves blobs.dat writes off the asia1 disk)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/home/isucon/blob.env
+
+[Service]
+# implementer blob-asia2：asia1 は終盤に書き込み（blobs.dat 2.5GB＋imgcache 複製 2.5GB/走行）でディスクが詰まる（#51096〜#51150）。
+# blobs.dat を asia2 のディスクへ移し、asia1 は X-Accel 用の imgcache 複製だけにする。待受は LAN の 192.168.4.10:8098（認可は鍵）。
+# 切替は `tools/deploy.sh blob-asia2`（鍵の複製・blob.env の URL・この unit の起動・asia1 の app 再起動を1回で。鍵は表示しない）。
+# 撤回は `tools/deploy.sh blob-asia1`（blob.env.asia1 の控えから復元し、この unit を止める）。初期化で参照は全部消えるので store の中身は引き継がない。
+# E139 の recent（直近の本体をメモリに持つ）は asia2 でも同じ 384MB。asia2 の空きは PG の shared_buffers 1GB の外に約2.5GB の
+# ページキャッシュがあり、blobs.dat は 2.5GB/走行なので、新しい本体の GET をディスク読みに落とさない分として持つ
+Type=simple
+User=isucon
+Group=isucon
+WorkingDirectory=/home/isucon/webapp/rust
+EnvironmentFile=/home/isucon/env.sh
+EnvironmentFile=/home/isucon/blob.env
+# 延長戦 D3（利用者の指示「耐久性の制約は無視してよい」）：本体の fdatasync を省く（NOSYNC=1、まとめの待ち 0）。撤回は SYNC_DELAY_US=15000 に戻し NOSYNC を外す
+ExecStart=/usr/bin/env ISUREAL_BLOB_SERVICE=1 ISUREAL_BLOB_RECENT_MB=128 ISUREAL_BLOB_SYNC_DELAY_US=0 ISUREAL_BLOB_NOSYNC=1 ISUREAL_LISTEN=192.168.4.10:8098 ISUREAL_BLOB_STORE_DIR=/home/isucon/webapp/blobstore /home/isucon/webapp/rust/isureal
+Restart=on-failure
+RestartSec=1
+UMask=0077
+LimitNOFILE=65536
+# E100（architect-cc 21、ichyo rt.rs）：blobs.dat のまとめ同期を、要求処理が飽和しても遅らせない
+# PG と同居するので CPU も I/O も優先度は上げない（asia1 では Nice=-5・I/O 0。PG の WAL・checkpoint を後回しにしないため）
+# E162（main）：最終日は asia2 が us 76＋sy 24 で飽和し、blob PUT の応答と PG 接続の取得が 2〜3 秒待たされる（E155 phase）。投稿は blob の応答を
+# 待つので、blob を PG より先に走らせる（asia1 にあったときと同じ Nice=-5・I/O 0）。撤回は Nice=0・IOSchedulingPriority=4
+# E278（メモリ）：asia2 は 3.8GB で PG 共有 1GB＋backend 私有＋blob（RECENT 384MB で RSS 779MB、peak 1.16GB）で E274 に OOM。
+# 直近の本体のメモリを 128MB に（新しい本体の GET はページキャッシュ／ディスクへ）。戻すのは 384
+# E282：fdatasync のグループコミット（最初の記録から 15ms 待って 1 回で同期）。回数を 100〜150/秒 → 約 50/秒に。戻すのは変数を外す
+# E932（main、docs/history.md §3）：E162 の前提（投稿は blob の PUT の間 PG の接続を持つ）は消えた（PUT は BEGIN の前）。5 日目〜最終日に PG が CPU で飽和するので blob を PG より先に走らせない。戻すのは Nice=-5・IOSchedulingPriority=0
+# E979（main）：E932 の Nice=0 は 1 走行だけで「差なし」と判断した。E945 のように 1 走行で見えない損があるかを 3 回で確かめる。-5・I/O 0 に戻して E972〜E974 と比べる
+# E982：E979〜E981 の -5 は 3 回平均 53.1 万（0 の 4 回は 54.2 万、人数をそろえて約 −8.6 千）。最終日の asia の投稿は少し増えるが欧州の GP が下がる。0 に戻す
+Nice=0
+IOSchedulingClass=best-effort
+IOSchedulingPriority=4
+
+# W6：asia1 の export の画像の本体を、asia2 の images.pack から /_internal/image-pack/batch で返す（asia1 の ISUREAL_IMAGE_PACK_REMOTE_MANY_PERCENT>0 のときだけ読まれる）。
+# pack の索引（約 51MB）が blob の RSS に載る。撤回はこの 2 行を外して deploy unit（asia1 の REMOTE を先に外す）
+Environment=ISUREAL_IMAGE_PACK=/home/isucon/webapp/images.pack
+Environment=ISUREAL_IMAGE_PACK_READ_CONCURRENCY=8
+# E1027（P2D、main）：pack を O_DIRECT で読む。観測（E926〜E928）：asia2 で pack を 1 走行 約 4GB 読むと、asia2（3.8GB）の
+# ページキャッシュから PG のデータが追い出され、承認が asia 295→504〜580ms に遅れた。O_DIRECT はページキャッシュを使わない。
+# 読む内容は同じ（pack は不変）。開けなければ従来の pread に戻る。撤回はこの行を外して deploy unit と blob の再起動
+Environment=ISUREAL_IMAGE_PACK_DIRECT=1
+
+[Install]
+WantedBy=multi-user.target

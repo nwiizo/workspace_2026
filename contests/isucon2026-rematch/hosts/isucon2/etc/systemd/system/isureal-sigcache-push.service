@@ -1,0 +1,16 @@
+[Unit]
+Description=push precomputed signature tables to asia1/asia2 (B1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=isucon
+Group=isucon
+# 完成した署名表（~/webapp/sigcache/<exp>.bin、一時ファイル→rename で作られる）を、ルーター経由の SSH で asia1・asia2 へ送る。
+# 同じ exp の表は同じ内容なので、既にある表は送らない（--ignore-existing）。受け側は検査値を確かめてから読み込む。
+ExecStart=/bin/bash -c 'while true; do for t in 192.168.1.10 192.168.4.10; do rsync -a --ignore-existing --timeout=120 -e "ssh -i /home/isucon/.ssh/id_sigcache -o BatchMode=yes -o StrictHostKeyChecking=accept-new" --include="*.bin" --exclude="*" /home/isucon/webapp/sigcache/ isucon@$t:webapp/sigcache/ || true; done; sleep 30; done'
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

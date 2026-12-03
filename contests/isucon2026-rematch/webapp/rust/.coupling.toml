@@ -1,0 +1,21 @@
+# cargo coupling の設定（webapp/rust で `cargo coupling . --exclude-tests`）
+[analysis]
+exclude_tests = true
+# 試験だけのファイル（本体の結合度に入れない）
+exclude = ["src/**/*tests.rs", "src/**/tests/**", "src/**/tests.rs", "src/state/scenario.rs"]
+
+[subdomains]
+# アプリの土台（段階時間・エラー・応答・要求の読み取り・ログ・設定・ハンドラーの文脈・時刻の書式・ID・DB の接続）。
+# どのハンドラーからも使うのが設計どおりの、解決済みの汎用部品
+generic = [
+    "src/phase.rs",
+    "src/api_error.rs",
+    "src/response.rs",
+    "src/bind.rs",
+    "src/logger.rs",
+    "src/config.rs",
+    "src/context.rs",
+    "src/timefmt.rs",
+    "src/row_id.rs",
+    "src/db.rs",
+]

@@ -1,0 +1,13 @@
+[Unit]
+Description=Wider initial TCP windows on isureal inter-host routes (impl02)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/isureal-relay-window apply
+ExecStop=/usr/local/sbin/isureal-relay-window remove
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,25 @@
+[Unit]
+Description=ISUreal durable image body store (A7)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/home/isucon/blob.env
+
+[Service]
+Type=simple
+User=isucon
+Group=isucon
+WorkingDirectory=/home/isucon/webapp/rust
+EnvironmentFile=/home/isucon/env.sh
+EnvironmentFile=/home/isucon/blob.env
+ExecStart=/usr/bin/env ISUREAL_BLOB_SERVICE=1 ISUREAL_LISTEN=127.0.0.1:8098 ISUREAL_BLOB_STORE_DIR=/home/isucon/webapp/blobstore /home/isucon/webapp/rust/isureal
+Restart=on-failure
+RestartSec=1
+UMask=0077
+LimitNOFILE=65536
+# E100（architect-cc 21、ichyo rt.rs）：blobs.dat のまとめ同期を、要求処理が飽和しても遅らせない
+Nice=-5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+[Unit]
+Description=Reclaim orphaned derived ISUReal image cache (manual, between benchmarks)
+After=network-online.target
+ConditionPathIsDirectory=/home/isucon/webapp/imgcache
+
+[Service]
+Type=oneshot
+User=isucon
+Group=isucon
+WorkingDirectory=/home/isucon/webapp/rust
+EnvironmentFile=/home/isucon/env.sh
+ExecStart=/home/isucon/webapp/rust/cache-cleanup --apply
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=180
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/home/isucon/webapp/imgcache

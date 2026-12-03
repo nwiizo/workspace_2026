@@ -1,0 +1,26 @@
+[Unit]
+Description=isureal signature precompute (america1, B1: 計算だけ行い asia1・asia2 へ送る)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=isucon
+Group=isucon
+WorkingDirectory=/home/isucon/webapp/rust
+EnvironmentFile=/home/isucon/env.sh
+# 初期画像の署名を前もって計算し ~/webapp/sigcache に置く専用プロセス。アプリの配布（isureal-rust* の再起動）で止まらないよう分ける。
+# 待受は内部だけ・DB プールは最小。CPU は空き時間だけ使う。
+Nice=10
+# E751/E752（investigator）：autogroup が有効で rust と sigcache が別の autogroup（nice 0 どうし）になり、Nice=10 が効かず
+# 00:00・12:00 UTC の次の表の計算（約 250 秒）が 2 vCPU の半分を取った（欧米の us 26→65%）。cgroup の cpu.idle で空き時間だけ使う。
+# cpu の controller が system.slice で有効になり、各サービスは同じ重み（autogroup と同じ配分）。撤回は 2 行を外して deploy unit
+CPUWeight=idle
+CPUSchedulingPolicy=idle
+# E444（main）：表の作り直し（毎時 00 分、全件の SELECT 約 11 秒）を asia2 ではなく手元の PG18（初期データ）から読む。E443 は 14:00 をまたぎ
+# 走行中に asia2 で 11 秒×2 回走った。走行中の新しい投稿は応答時の署名で足りる。撤回は ISUREAL_DB_HOST=127.0.0.1 を外して restart
+ExecStart=/usr/bin/env ISUREAL_REGION=asia ISUREAL_DB_HOST=127.0.0.1 ISUREAL_LISTEN=127.0.0.1:8099 ISUREAL_DB_MAX_CONNS=2 ISUREAL_LOG_LEVEL=error ISUREAL_DB_SSLMODE=disable ISUREAL_SIGN_PRECOMPUTE=1 ISUREAL_IMAGE_EXP_STEP=43200 /home/isucon/webapp/rust/isureal
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+# J2：配布先（x86_64 Linux）だけ CPU を x86-64-v3（AVX2・BMI1/2・FMA・MOVBE・LZCNT）に合わせる。
+# 4 台とも対応（asia の c5＝Cascade Lake、欧米の c7i＝Sapphire Rapids、どちらも AVX-512 まで持つ）。
+# v4（AVX-512）にしないのは c5 の周波数低下を避けるため。手元（macOS）のビルド・試験には効かない。
+# 撤回はこのファイルを消して配布し直す。RUSTFLAGS を環境変数で渡すとこの設定は無視される。
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-cpu=x86-64-v3"]

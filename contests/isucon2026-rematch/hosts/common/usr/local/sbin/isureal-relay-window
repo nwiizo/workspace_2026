@@ -1,0 +1,22 @@
+#!/bin/sh
+# impl02 提案：ホスト間（地域間の中継・asia1↔asia2）の /32 経路だけ初期の輻輳・受信ウィンドウを広げる。
+# 中継の keepalive 接続は小さい要求が多く、投稿（約500KB）の送信は毎回スロースタートに近い所から始まる
+# （#51009 asia1 で EU 0.71s・US 0.61s ≒ RTT100ms×約6往復）。initcwnd 64 なら約3往復。
+# 延長戦 E151（main）：欧米の画像 GET は 300KB 超で 0.84s（uheader 0.42＋転送 0.42s＝RTT×約4往復）。64（約92KB/往復）→256（約370KB/往復）で大きい本体を1〜2往復に。撤回は 64。
+# 使い方: isureal-relay-window apply|remove。既定経路と利用者向けの通信は変えない。耐久性に関係しない。
+set -u
+PEERS="192.168.1.10 192.168.2.10 192.168.3.10 192.168.4.10"
+WINDOW=${ISUREAL_RELAY_INITCWND:-256}
+for peer in $PEERS; do
+	if ip -o addr show | grep -q " inet $peer/"; then
+		continue
+	fi
+	if [ "${1:-apply}" = remove ]; then
+		ip route del "$peer/32" proto static 2>/dev/null || true
+		continue
+	fi
+	route=$(ip -o route get "$peer" | awk '{for (i = 1; i < NF; i++) { if ($i == "via") v = $(i + 1); if ($i == "dev") d = $(i + 1) }} END { if (d == "") exit 1; if (v != "") printf "via %s ", v; printf "dev %s", d }') || continue
+	# shellcheck disable=SC2086 # route は "via X dev Y" を語に分ける
+	ip route replace "$peer/32" $route proto static initcwnd "$WINDOW" initrwnd "$WINDOW"
+done
+ip -o route show proto static
