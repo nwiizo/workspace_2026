@@ -10,14 +10,15 @@
 //!
 //! ```sh
 //! cargo run --release -p ch05-partitioning --bin skew
+//! cargo run --release -p ch05-partitioning --bin skew -- --budget-ms 5 --seed 6
 //! ```
 
 use std::time::Duration;
 
 use ch05_partitioning::partition::{by_hash, by_range, shares};
-use ch05_partitioning::queues::simulate;
+use ch05_partitioning::queues::simulate_with_budget;
 use ch05_partitioning::zipf::Zipf;
-use latency_measure::{Summary, format_duration};
+use latency_measure::{ArgError, Summary, flag, format_duration};
 use rand::rngs::StdRng;
 use rand::{RngCore, SeedableRng};
 
@@ -28,22 +29,34 @@ const PARTITIONS: usize = 8;
 const RATE: f64 = 5_000.0;
 const REQUESTS: usize = 200_000;
 const ZIP_SPACE: u64 = 100_000;
-
-fn main() {
+fn main() -> Result<(), ArgError> {
+    let budget_ms = flag("budget-ms", 10u64)?;
+    let deadline = Duration::from_millis(budget_ms);
+    let seed = flag("seed", 6u64)?;
     let cities = Zipf::new(1_000, 1.0);
     let items = Zipf::new(100_000, 1.0);
     let zip = |rng: &mut dyn RngCore| {
         let city = cities.sample(&mut StdRngShim(rng)) as u64;
         city * 100 + u64::from(rng.next_u32() % 100)
     };
-    let item = |rng: &mut dyn RngCore| items.sample(&mut StdRngShim(rng)) as u64;
+    let zipf_partition = |rng: &mut dyn RngCore, split_hot: bool| {
+        let key = items.sample(&mut StdRngShim(rng)) as u64;
+        // Draw even for the unsplit case so B and C see identical keys and arrival times.
+        let shard = u64::from(rng.next_u32() % 8);
+        let key = if split_hot && key < 10 {
+            key * 1_000 + shard
+        } else {
+            key
+        };
+        by_hash(key, PARTITIONS)
+    };
 
     println!(
-        "{PARTITIONS} partitions x 1,000 req/s, offered {RATE} req/s (62.5% average), {REQUESTS} requests"
+        "{PARTITIONS} partitions x 1,000 req/s, offered {RATE} req/s (62.5% average), {REQUESTS} requests, deadline {budget_ms} ms, seed {seed}"
     );
     println!(
-        "{:<38} {:>7} {:>7} {:>10} {:>10} {:>10}",
-        "scenario", "max", "min", "p50", "p99", "hot p99"
+        "{:<38} {:<7} {:>7} {:>7} {:>8} {:>7} {:>8} {:>10} {:>10} {:>10}",
+        "scenario", "admit", "max", "min", "on time", "late", "rejected", "p50", "p99", "hot p99"
     );
     let cases: [(&str, Route); 5] = [
         (
@@ -56,18 +69,11 @@ fn main() {
         ),
         (
             "B. Zipf items, hash partitioning",
-            Box::new(|r: &mut dyn RngCore| by_hash(item(r), PARTITIONS)),
+            Box::new(|r| zipf_partition(r, false)),
         ),
         (
             "C. B + top 10 items split 8 ways",
-            Box::new(|r: &mut dyn RngCore| {
-                let key = item(r);
-                if key < 10 {
-                    by_hash(key * 1_000 + u64::from(r.next_u32() % 8), PARTITIONS)
-                } else {
-                    by_hash(key, PARTITIONS)
-                }
-            }),
+            Box::new(|r| zipf_partition(r, true)),
         ),
         (
             "uniform keys, hash partitioning",
@@ -75,45 +81,54 @@ fn main() {
         ),
     ];
     for (label, route) in cases {
-        let mut rng = StdRng::seed_from_u64(5);
-        let share = shares((0..REQUESTS).map(|_| route(&mut rng)), PARTITIONS);
-        let hottest = share
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map_or(0, |(i, _)| i);
-        let mut rng = StdRng::seed_from_u64(6);
-        let results = simulate(
-            &mut rng,
-            PARTITIONS,
-            RATE,
-            Duration::from_millis(1),
-            REQUESTS,
-            |r| route(r),
-        );
-        let all: Vec<Duration> = results.iter().map(|(_, d)| *d).collect();
-        let hot: Vec<Duration> = results
-            .iter()
-            .filter(|(p, _)| *p == hottest)
-            .map(|(_, d)| *d)
-            .collect();
-        let (Some(all), Some(hot)) = (Summary::from_samples(&all), Summary::from_samples(&hot))
-        else {
-            continue;
-        };
-        let max = share.iter().copied().fold(0.0, f64::max);
-        let min = share.iter().copied().fold(1.0, f64::min);
-        println!(
-            "{label:<38} {:>6.1}% {:>6.1}% {:>10} {:>10} {:>10}",
-            max * 100.0,
-            min * 100.0,
-            format_duration(all.p50),
-            format_duration(all.p99),
-            format_duration(hot.p99),
-        );
+        for budget in [None, Some(deadline)] {
+            report(label, &route, budget, deadline, seed);
+        }
     }
     println!(
-        "\nmax/min: share of requests on the busiest/idlest partition; above 12.5% x 8 = 100% load the partition never catches up"
+        "\nmax/min: share of offered requests; above 20% one partition receives more than its 1,000 req/s capacity. Percentiles include completed requests only."
+    );
+    Ok(())
+}
+
+fn report(label: &str, route: &Route<'_>, budget: Option<Duration>, deadline: Duration, seed: u64) {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let results: Vec<_> = simulate_with_budget(
+        &mut rng,
+        PARTITIONS,
+        RATE,
+        Duration::from_millis(1),
+        REQUESTS,
+        budget.unwrap_or(Duration::MAX),
+        route,
+    )
+    .collect();
+    let share = shares(results.iter().map(|&(p, _)| p), PARTITIONS);
+    let hottest = share
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map_or(0, |(i, _)| i);
+    let all: Vec<_> = results.iter().filter_map(|&(_, latency)| latency).collect();
+    let hot: Vec<_> = results
+        .iter()
+        .filter(|(p, _)| *p == hottest)
+        .filter_map(|&(_, latency)| latency)
+        .collect();
+    let on_time = all.iter().filter(|&&latency| latency <= deadline).count();
+    let late = all.len() - on_time;
+    let rejected = results.len() - all.len();
+    let all = Summary::from_samples(&all);
+    let hot = Summary::from_samples(&hot);
+    let show = |d: Option<Duration>| d.map(format_duration).unwrap_or_else(|| "-".into());
+    let policy = if budget.is_some() { "bounded" } else { "all" };
+    println!(
+        "{label:<38} {policy:<7} {:>6.1}% {:>6.1}% {on_time:>8} {late:>7} {rejected:>8} {:>10} {:>10} {:>10}",
+        share[hottest] * 100.0,
+        share.iter().copied().fold(1.0, f64::min) * 100.0,
+        show(all.map(|s| s.p50)),
+        show(all.map(|s| s.p99)),
+        show(hot.map(|s| s.p99)),
     );
 }
 
