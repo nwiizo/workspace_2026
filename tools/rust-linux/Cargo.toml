@@ -1,0 +1,19 @@
+[package]
+name = "rust-linux"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+description = "Run Linux commands in a Rust process with unkernel"
+
+[dependencies]
+cloaksh = "0.1.0"
+tempfile = "3"
+thiserror = "2"
+unkernel-rs = "0.11.3"
+
+[dev-dependencies]
+tar = "0.4"
+
+[profile.dev]
+debug = 0

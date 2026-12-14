@@ -1,0 +1,11 @@
+[
+  { "name": "version", "export": "kw_abi_version", "root": true },
+  { "name": "banner", "export": "linux_banner", "root": true },
+  { "name": "table", "export": "__indirect_function_table" },
+  { "name": "resume", "export": "kw_resume" },
+  { "name": "fork", "export": "ret_from_fork" },
+  { "name": "start", "export": "_start" },
+  { "name": "irqs", "export": "wasm_host_irqs" },
+  { "name": "prof", "export": "kw_prof" },
+  { "name": "end", "export": "_end" }
+]

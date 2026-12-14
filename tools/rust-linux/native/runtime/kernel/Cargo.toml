@@ -1,0 +1,11 @@
+[package]
+name = "rust-linux-kernel"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[build-dependencies]
+sha2 = "0.10"
+wasm2rs = { version = "=0.7.0", default-features = false }
+wasmparser = { version = "0.263", default-features = false, features = ["std"] }

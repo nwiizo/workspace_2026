@@ -1,0 +1,9 @@
+[package]
+name = "rust-linux-probe"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[build-dependencies]
+wasm2rs = { version = "0.7.0", default-features = false }

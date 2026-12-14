@@ -1,0 +1,15 @@
+[package]
+name = "rust-linux-standalone"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[dependencies]
+rust-linux = { path = ".." }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0
