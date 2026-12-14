@@ -1,0 +1,47 @@
+{
+  "overwrite": true,
+  "dashboard": {
+    "title": "mysql_async · 100 bursts of 16 connections",
+    "uid": "mysql-pool-bursts",
+    "timezone": "utc",
+    "schemaVersion": 39,
+    "time": {"from": "now-1m", "to": "now"},
+    "panels": [
+      {
+        "id": 1, "type": "timeseries", "title": "mysql_async   /   Distinct MySQL connection IDs",
+        "gridPos": {"x": 0, "y": 0, "w": 12, "h": 11},
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [
+          {"refId": "A", "expr": "lab_distinct_connections{ttl=\"0s\"}", "interval": "1s", "legendFormat": "TTL 0 s"},
+          {"refId": "B", "expr": "lab_distinct_connections{ttl=\"30s\"}", "interval": "1s", "legendFormat": "TTL 30 s"}
+        ],
+        "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull"]}},
+        "fieldConfig": {
+          "defaults": {"min": 0, "custom": {"lineInterpolation": "stepAfter", "lineWidth": 3, "showPoints": "always", "pointSize": 6}},
+          "overrides": []
+        }
+      },
+      {
+        "id": 2, "type": "timeseries", "title": "mysql_async   /   Surplus connections discarded",
+        "gridPos": {"x": 12, "y": 0, "w": 12, "h": 11},
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [
+          {"refId": "A", "expr": "lab_discarded_connections{ttl=\"0s\"}", "interval": "1s", "legendFormat": "TTL 0 s"},
+          {"refId": "B", "expr": "lab_discarded_connections{ttl=\"30s\"}", "interval": "1s", "legendFormat": "TTL 30 s"}
+        ],
+        "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["lastNotNull"]}},
+        "fieldConfig": {
+          "defaults": {"min": 0, "custom": {"lineInterpolation": "stepAfter", "lineWidth": 3, "showPoints": "always", "pointSize": 6}},
+          "overrides": []
+        }
+      },
+      {
+        "id": 3, "type": "logs", "title": "MySQL direct   /   16 connections per round · Snapshots every 10 rounds (UTC)",
+        "gridPos": {"x": 0, "y": 11, "w": 24, "h": 5},
+        "datasource": {"type": "loki", "uid": "loki"},
+        "targets": [{"refId": "A", "expr": "{service_name=\"mysql-pool-lab\"} |= \"mysql_async\" |= \"rounds=100\"", "queryType": "range"}],
+        "options": {"showTime": true, "sortOrder": "Ascending", "wrapLogMessage": true, "showLabels": false}
+      }
+    ]
+  }
+}

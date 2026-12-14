@@ -1,0 +1,32 @@
+services:
+  observability:
+    profiles: ["telemetry"]
+    image: grafana/otel-lgtm@sha256:6e5adca86c16a083ab3b0b64a2b023e0edf2ab4aafd2135482fabc2e0e443de2
+    ports:
+      - "127.0.0.1::3000"
+      - "127.0.0.1::4318"
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: pool_lab
+      MYSQL_USER: pool_lab
+      MYSQL_PASSWORD: ${POOL_PASSWORD:?set a temporary POOL_PASSWORD}
+    command:
+      - --wait-timeout=60
+      - --max-connections=60
+      - --general-log=ON
+      - --general-log-file=/tmp/pool.log
+    ports:
+      - "127.0.0.1::3306"
+    tmpfs:
+      - /var/lib/mysql
+  proxy:
+    image: haproxy:3.2-alpine
+    volumes:
+      - ./haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "127.0.0.1::3306"
+      - "127.0.0.1::3307"
+    depends_on:
+      - db

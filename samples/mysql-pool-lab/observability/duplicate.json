@@ -1,0 +1,204 @@
+{
+  "overwrite": true,
+  "dashboard": {
+    "title": "One request, two attempts",
+    "uid": "mysql-pool-duplicate",
+    "timezone": "utc",
+    "schemaVersion": 39,
+    "time": {
+      "from": "now-1h",
+      "to": "now"
+    },
+    "templating": {
+      "list": [
+        {
+          "type": "textbox",
+          "label": "Trace ID",
+          "name": "trace_id",
+          "hide": 2,
+          "current": {
+            "value": ""
+          }
+        }
+      ]
+    },
+    "panels": [
+      {
+        "id": 1,
+        "type": "traces",
+        "title": "MySQL direct   /   $trace_id",
+        "gridPos": {
+          "x": 0,
+          "y": 5,
+          "w": 24,
+          "h": 15
+        },
+        "datasource": {
+          "type": "tempo",
+          "uid": "tempo"
+        },
+        "targets": [
+          {
+            "refId": "A",
+            "queryType": "traceId",
+            "query": "$trace_id"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "type": "logs",
+        "title": "Results read on a separate connection",
+        "gridPos": {
+          "x": 0,
+          "y": 20,
+          "w": 24,
+          "h": 5
+        },
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "{service_name=\"mysql-pool-lab\"} | trace_id=\"$trace_id\"",
+            "queryType": "range"
+          }
+        ],
+        "options": {
+          "showTime": true,
+          "sortOrder": "Ascending",
+          "wrapLogMessage": true,
+          "showLabels": false
+        }
+      },
+      {
+        "id": 3,
+        "type": "stat",
+        "title": "SerialOnly",
+        "gridPos": {
+          "x": 0,
+          "y": 0,
+          "w": 8,
+          "h": 5
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "lab_committed_amount{policy=\"SerialOnly\"}",
+            "instant": true,
+            "legendFormat": "Amount"
+          },
+          {
+            "refId": "B",
+            "expr": "lab_receipts{policy=\"SerialOnly\"}",
+            "instant": true,
+            "legendFormat": "Receipts"
+          }
+        ],
+        "options": {
+          "colorMode": "none",
+          "graphMode": "none",
+          "textMode": "value_and_name",
+          "orientation": "horizontal",
+          "reduceOptions": {
+            "values": false,
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": ""
+          }
+        }
+      },
+      {
+        "id": 4,
+        "type": "stat",
+        "title": "CommitOnDuplicate",
+        "gridPos": {
+          "x": 8,
+          "y": 0,
+          "w": 8,
+          "h": 5
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "lab_committed_amount{policy=\"CommitOnDuplicate\"}",
+            "instant": true,
+            "legendFormat": "Amount"
+          },
+          {
+            "refId": "B",
+            "expr": "lab_receipts{policy=\"CommitOnDuplicate\"}",
+            "instant": true,
+            "legendFormat": "Receipts"
+          }
+        ],
+        "options": {
+          "colorMode": "none",
+          "graphMode": "none",
+          "textMode": "value_and_name",
+          "orientation": "horizontal",
+          "reduceOptions": {
+            "values": false,
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": ""
+          }
+        }
+      },
+      {
+        "id": 5,
+        "type": "stat",
+        "title": "RollbackOnDuplicate",
+        "gridPos": {
+          "x": 16,
+          "y": 0,
+          "w": 8,
+          "h": 5
+        },
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "targets": [
+          {
+            "refId": "A",
+            "expr": "lab_committed_amount{policy=\"RollbackOnDuplicate\"}",
+            "instant": true,
+            "legendFormat": "Amount"
+          },
+          {
+            "refId": "B",
+            "expr": "lab_receipts{policy=\"RollbackOnDuplicate\"}",
+            "instant": true,
+            "legendFormat": "Receipts"
+          }
+        ],
+        "options": {
+          "colorMode": "none",
+          "graphMode": "none",
+          "textMode": "value_and_name",
+          "orientation": "horizontal",
+          "reduceOptions": {
+            "values": false,
+            "calcs": [
+              "lastNotNull"
+            ],
+            "fields": ""
+          }
+        }
+      }
+    ]
+  }
+}

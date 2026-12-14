@@ -23,6 +23,7 @@ The laboratory. Expect explosions.
 | [latency-in-rust](./latency-in-rust/) | Latency（Pekka Enberg）の主張を実測で確かめる：リトル・アムダールの法則、ファンアウト、協調的省略、メモリ階層、コロケーション、OpenTelemetryのヒストグラムとサンプリング | Rust, Tokio, HdrHistogram, SQLite, OpenTelemetry |
 | [relax-jit](./relax-jit/) | Relax (Rust JIT and live compiler) compared with common Rust build speedups (Cargo book settings, opt-level, linkers, sccache, nextest): edit-run, clean builds, tests, live patching, a value mismatch | Rust, Relax, Cargo, Cranelift, mold, wild |
 | [rust-domain-driven-transformation](./rust-domain-driven-transformation/) | Domain-Driven Transformation: split cinema planning and reservations while preserving the old API and existing data | Rust, thiserror |
+| [mysql-pool-lab](./mysql-pool-lab/) | 接続の再作成、更新のタイムアウト、再送とトランザクションをログ・メトリクス・トレースで検証 | Rust, MySQL, Grafana, HAProxy |
 
 ## Highlights
 

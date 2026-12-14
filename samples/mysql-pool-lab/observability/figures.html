@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rust と MySQL の接続プールを調べる</title>
+<style>
+  * { box-sizing:border-box }
+  :root { --ink:#102843; --dim:#496075; --line:#c5d3de; --teal:#00695e; --rust:#a13d21 }
+  body { margin:0; background:#e4ebf0; font:24px/1.45 "Hiragino Sans","Noto Sans JP",sans-serif; color:var(--ink); font-variant-numeric:tabular-nums }
+  section { position:relative; display:none; width:1120px; height:640px; padding:38px 48px; background:#fafbfa; border-top:9px solid var(--ink) }
+  section:target, body:not(:has(section:target)) section { display:block }
+  header,footer { display:flex; align-items:center; justify-content:space-between; color:var(--dim); font-size:20px }
+  header strong { color:var(--teal); font-size:22px; letter-spacing:.04em }
+  h1 { font-size:40px; letter-spacing:-.02em; line-height:1.4; margin:18px 0 8px }
+  p { margin:0 0 28px; color:var(--dim); font-size:23px }
+  table { width:100%; border-collapse:collapse; font-size:24px; text-align:left }
+  th,td { padding:17px 14px; border-bottom:1px solid var(--line); white-space:nowrap }
+  th { padding-top:11px; padding-bottom:11px; font-size:20px; color:var(--dim); font-weight:600; background:#eaf0f3 }
+  code { font:600 23px Menlo,monospace }
+  b { font-weight:700; color:var(--teal) }
+  .warn { color:var(--rust) }
+  .num { font:700 42px Menlo,monospace; text-align:center }
+  .center { text-align:center }
+  .hot,.cool { text-align:center; background:#f9ebe5; color:var(--rust) }
+  .cool { background:#dff1ed; color:var(--teal) }
+  .note { margin-top:24px; font-size:22px; color:var(--ink) }
+  footer { position:absolute; bottom:26px; left:48px; right:48px; border-top:2px solid var(--ink); padding-top:14px; font-size:18px }
+  footer span:last-child { font-family:Menlo,monospace }
+  .timeline { display:block; width:100%; height:285px; margin:-8px 0 0; font-weight:500 }
+  .timeline text { fill:var(--ink); font-size:22px }
+  .timeline .event { fill:var(--rust); font-weight:700 }
+  .timeline .done { fill:var(--teal); font-weight:700 }
+  .timeline .guide { stroke:var(--line); stroke-width:2; stroke-dasharray:5 5 }
+  .timeline .label { font-weight:700; font-size:24px }
+  #idle .bar { margin-top:4px; font-size:22px }
+  #idle .note { margin-top:12px; font-size:20px }
+  .bar { background:#e2f1ed; color:var(--teal); padding:16px 20px; font-weight:bold; margin-top:34px; font-size:24px }
+  .flow { margin-top:6px; display:grid; grid-template-columns:repeat(3,1fr); column-gap:18px }
+  article { border-top:4px solid var(--ink); padding:16px 0 22px; border-bottom:1px solid var(--line) }
+  article h2 { margin:0; font-size:23px; font-weight:500; color:var(--dim) }
+  article strong { display:block; font-size:33px; margin:18px 0; color:var(--teal) }
+  article div { font-size:21px }
+  .flow code { font-size:23px }
+  #index-locks td { padding:12px; font-size:22px }
+  #index-locks th { padding:9px 12px }
+  #index-locks .num { font-size:24px }
+  #index-locks .note { margin-top:18px }
+  #index-locks p { margin-bottom:20px }
+</style>
+<body>
+<section id="idle">
+  <header><strong>02　アイドル接続の点検</strong><span>SQLx 0.9.1　/　MySQL 8.4.13　/　直結</span></header>
+  <h1>55 秒後の点検では、返却からまだ約 54 秒</h1>
+  <p>プールを作った約 1 秒後に接続を返し、62 秒待ってからもう一度借りた。</p>
+  <svg class="timeline" viewBox="0 0 1024 285" role="img" aria-label="再取得の直前、55 秒設定では接続が 1 本残り、20 秒設定では 0 本">
+    <path class="guide" d="M165 42V239 M421 42V239 M677 42V239 M869 42V142 M971 42V239" />
+    <g text-anchor="middle">
+      <text x="165" y="27">0 秒</text><text x="421" y="27">20 秒</text><text x="677" y="27">40 秒</text>
+      <text x="869" y="27">55 秒</text><text x="971" y="27">63 秒</text>
+    </g>
+    <text class="label" x="0" y="94">設定 55 秒</text><text x="0" y="126">ID 12 → 14</text>
+    <text class="label" x="0" y="208">設定 20 秒</text><text x="0" y="240">ID 11 → 13</text>
+    <path d="M178 95H971" stroke="#c45c32" stroke-width="8" />
+    <path d="M178 210H677" stroke="#008275" stroke-width="8" />
+    <path d="M677 210H971" stroke="#a9bdc7" stroke-width="4" stroke-dasharray="9 8"/>
+    <g fill="var(--ink)"><circle cx="178" cy="95" r="8"/><circle cx="178" cy="210" r="8"/></g>
+    <circle cx="869" cy="95" r="10" fill="white" stroke="#a13d21" stroke-width="4"/>
+    <circle cx="421" cy="210" r="10" fill="white" stroke="#00695e" stroke-width="4"/>
+    <circle cx="677" cy="210" r="9" fill="#00695e"/>
+    <path stroke="#a13d21" stroke-width="4" d="M962 86L980 104 M980 86L962 104"/>
+    <circle cx="971" cy="210" r="9" fill="var(--ink)"/>
+    <text x="179" y="76">返却</text><text x="879" y="76" text-anchor="end" class="event">点検時は期限内</text>
+    <text x="994" y="139" text-anchor="end" class="event">残り 1 本　取得時の ping で 4031</text>
+    <text x="179" y="191">返却</text><text x="421" y="191" text-anchor="middle">期限内</text>
+    <text x="677" y="191" text-anchor="middle" class="done">Quit を記録</text>
+    <text x="994" y="253" text-anchor="end" class="done">0 本　新規接続</text>
+  </svg>
+  <div class="bar">再取得にかかった時間　　　55 秒設定　3.849 ms　　　20 秒設定　4.100 ms</div>
+  <div class="note">実線はプールに残った期間。白丸は実装から推定した点検の時刻。各条件 1 回の測定。</div>
+</section>
+<section id="queue">
+  <header><strong>03　コネクションプールの空き待ち</strong><span>SQLx 0.9.1　/　MySQL 8.4.13　/　直結</span></header>
+  <h1>同じ接続を借りて、同じクエリを実行した 42 回</h1>
+  <p>上限は 2 本。接続 #14 を使用中のまま、#15 を借りて接続 ID を照会した。</p>
+  <table>
+    <tr><th>取得を始めたとき</th><th class="center">接続の取得</th><th class="center">取得後の ID 照会</th></tr>
+    <tr><td>1 本空き</td><td class="num cool">0.938 ms</td><td class="num">0.869 ms</td></tr>
+    <tr><td>2 本とも使用中</td><td class="num hot">154.930 ms</td><td class="num">0.940 ms</td></tr>
+  </table>
+  <div class="note">各条件 21 回の中央値。下段は #15 を約 150 ms 後に返すようにした。<br>42 回とも接続 ID は 15 のまま。計測中に新しい接続は作っていない。</div>
+  <footer><span>単位はミリ秒。接続取得と ID 照会を別々に集計。</span><span>successful_checkout</span></footer>
+</section>
+<section id="retry">
+  <header><strong>04　同じ加算をもう一度送る</strong><span>SQLx 0.9.1　/　MySQL 8.4.13　/　直結</span></header>
+  <h1>成功の応答を受け取ったのは、どちらも 1 回</h1>
+  <p>別接続で読み取ったカウンターの値。再送時はどちらも自動コミットで 1 加算。</p>
+  <table>
+    <tr><th>最初の実行方法</th><th class="center">初期値</th><th class="center">ロック解除後</th><th class="center">再送後</th></tr>
+    <tr><td>自動コミット　<code>#6105</code></td><td class="num">0</td><td class="num">1</td><td class="num hot">2</td></tr>
+    <tr><td>Transaction を破棄　<code>#6107</code></td><td class="num">0</td><td class="num">0</td><td class="num cool">1</td></tr>
+  </table>
+  <div class="note">どちらも MySQL で更新を実行中と確認してから 100 ms で応答待ちを中断した。<br>一般クエリログで 2 回の UPDATE の間に ROLLBACK があるのは #6107 だけ。</div>
+  <footer><span>再送を含む試験。次の接続取得の期限は 150 ms。</span><span>cancelled_update</span></footer>
+</section>
+<section id="transaction">
+  <header><strong>05　プールに返した接続の状態</strong><span>SQLx 0.9.1　/　MySQL 8.4.13　/　直結</span></header>
+  <h1>同じ接続 ID 6112 を借り直して、同じ行を読む</h1>
+  <p>初期値は 0。どちらも 1 加算して、COMMIT を送らずに接続を返した。</p>
+  <table>
+    <tr><th>開始方法</th><th>一般クエリログに残った順序</th><th class="center">再取得後の値</th></tr>
+    <tr><td><code>START TRANSACTION</code></td><td>更新 → 読み取り → ROLLBACK</td><td class="num hot">1</td></tr>
+    <tr><td><code>conn.begin()</code></td><td>更新 → ROLLBACK → 読み取り</td><td class="num cool">0</td></tr>
+  </table>
+  <div class="note">上段で 1 を読んだ直後、別の接続 #6111 からは 0 が見えた。<br>上段は明示的に ROLLBACK を実行。下段は未完了の Transaction を破棄した。</div>
+  <footer><span>接続の上限は 1 本。観測用の接続を除く。</span><span>manual_transaction_crosses_checkout_boundary</span></footer>
+</section>
+<section id="lock">
+  <header><strong>06　ロック待ちとエラー 1205</strong><span>SQLx 0.9.1　/　InnoDB　/　接続 #6110</span></header>
+  <h1>2 行目でタイムアウトしたあと、1 行目に残った値</h1>
+  <p>行 A の加算は成功。行 B は別接続がロックしており、約 1 秒後にエラー 1205。</p>
+  <table>
+    <tr><th>行 A を更新</th><th>行 B を更新</th><th>エラーのあとに実行</th><th class="center">別接続で読んだ行 A</th></tr>
+    <tr><td>0 から 1 へ</td><td>1205</td><td><code>ROLLBACK</code></td><td class="num cool">0</td></tr>
+    <tr><td>0 から 1 へ</td><td>1205</td><td><code>COMMIT</code></td><td class="num hot">1</td></tr>
+  </table>
+  <div class="note">MySQL の設定は <code>innodb_rollback_on_timeout = 0</code>。<br>両方の試験が終わってから行 B のロックを解き、値が 0 のままなのを確認した。</div>
+  <footer><span>MySQL 8.4.13　/　直結</span><span>lock_timeout_rolls_back_one_statement</span></footer>
+</section>
+<section id="eof">
+  <header><strong>07　更新の応答を受け取れなかったとき</strong><span>SQLx 0.9.1　/　HAProxy 3.2.28　/　MySQL 8.4.13</span></header>
+  <h1>ログに出た 0 件と、別の接続から読んだ 1</h1>
+  <p>更新は接続 #6117 から送信。観測用の接続 #6116 が同じ行をロックした。</p>
+  <div class="flow">
+    <article><h2>SQLx の警告</h2><strong class="warn"><code>rows_affected=0</code></strong><div>約 2.98 秒後に EOF。<br>更新結果を受信できず。</div></article>
+    <article><h2>HAProxy の接続ログ</h2><strong>3,006 ms</strong><div>終了状態は <code>cD</code>。<br>無通信の期限は 3 秒。</div></article>
+    <article><h2>MySQL 直結での読取</h2><strong><code>counter = 1</code></strong><div>EOF のあとにロックを解除。<br>初期値 0 の行を再確認。</div></article>
+  </div>
+  <div class="bar">通信エラーが出た更新の件数は不明。再送の前に、確定した結果を照会する。</div>
+  <footer><span>SQL 実行時間とプロキシの接続時間は起点が異なります。</span><span>proxy_disconnect_during_update</span></footer>
+</section>
+<section id="index-locks">
+  <header><strong>10　インデックスと接続の空き待ち</strong><span>SQLx 0.9.1　/　MySQL 8.4.13　/　直結</span></header>
+  <h1>128 番を更新中に、1 番の更新が止まった条件</h1>
+  <p>A が 128 番を更新して未確定のまま、B が 1 番を更新。次の処理は B の返却を待つ。</p>
+  <table>
+    <tr><th>A の分離レベル</th><th>使用したキー</th><th>推定行数</th><th>B の更新</th><th>次の接続取得</th></tr>
+    <tr><td>REPEATABLE READ</td><td>PRIMARY</td><td class="center">128</td><td class="hot">エラー 1205</td><td class="hot"><b class="warn">151.997 ms で中断</b></td></tr>
+    <tr><td>READ COMMITTED</td><td>PRIMARY</td><td class="center">128</td><td class="center">成功</td><td class="num">2.729 ms</td></tr>
+    <tr><td>REPEATABLE READ</td><td>by_sku</td><td class="center">1</td><td class="center">成功</td><td class="num cool">2.316 ms</td></tr>
+    <tr><td>READ COMMITTED</td><td>by_sku</td><td class="center">1</td><td class="center">成功</td><td class="num">2.557 ms</td></tr>
+  </table>
+  <div class="note">1 行目と 3 行目で分離レベルは同じ。複合キー by_sku を追加すると、<br>A は商品を直接探せるようになり、B は A のロールバックを待たずに更新できた。</div>
+  <footer><span>推定行数は A の EXPLAIN。次の接続取得の期限は 150 ms。各条件 1 回。</span><span>by_sku (tenant_id, sku)</span></footer>
+</section>
+</body>
+</html>

@@ -1,0 +1,48 @@
+{
+  "overwrite": true,
+  "dashboard": {
+    "title": "SQLx and MySQL · Cancelling a blocked UPDATE",
+    "uid": "mysql-pool-replay",
+    "timezone": "utc",
+    "schemaVersion": 39,
+    "time": {"from": "now-1m", "to": "now"},
+    "panels": [
+      {
+        "id": 1, "type": "timeseries", "title": "SQLx pool   /   Connections",
+        "gridPos": {"x": 0, "y": 0, "w": 12, "h": 9},
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [
+          {"refId": "A", "expr": "lab_pool_size", "interval": "1s", "legendFormat": "Pool size"},
+          {"refId": "B", "expr": "lab_pool_idle", "interval": "1s", "legendFormat": "Idle"}
+        ],
+        "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["min", "max", "lastNotNull"]}},
+        "fieldConfig": {
+          "defaults": {"min": 0, "max": 1.2, "custom": {"lineInterpolation": "stepAfter", "fillOpacity": 12, "lineWidth": 3, "showPoints": "always", "pointSize": 6}},
+          "overrides": []
+        }
+      },
+      {
+        "id": 2, "type": "timeseries", "title": "SQLx pool   /   Events since the start of this run",
+        "gridPos": {"x": 12, "y": 0, "w": 12, "h": 9},
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "targets": [
+          {"refId": "A", "expr": "lab_pool_opens", "interval": "1s", "legendFormat": "Connections opened"},
+          {"refId": "B", "expr": "lab_acquire_deadlines", "interval": "1s", "legendFormat": "Acquire timeouts"},
+          {"refId": "C", "expr": "lab_committed_updates", "interval": "1s", "legendFormat": "Committed increments"}
+        ],
+        "options": {"legend": {"displayMode": "table", "placement": "bottom", "showLegend": true, "calcs": ["min", "max", "lastNotNull"]}},
+        "fieldConfig": {
+          "defaults": {"min": 0, "max": 3.4, "custom": {"lineInterpolation": "stepAfter", "lineWidth": 3, "showPoints": "always", "pointSize": 6}},
+          "overrides": []
+        }
+      },
+      {
+        "id": 3, "type": "logs", "title": "MySQL direct   /   Autocommit and transaction · Application logs (UTC)",
+        "gridPos": {"x": 0, "y": 9, "w": 24, "h": 7},
+        "datasource": {"type": "loki", "uid": "loki"},
+        "targets": [{"refId": "A", "expr": "{service_name=\"mysql-pool-lab\"}", "queryType": "range"}],
+        "options": {"showTime": true, "sortOrder": "Ascending", "wrapLogMessage": true, "showLabels": false}
+      }
+    ]
+  }
+}

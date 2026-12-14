@@ -1,0 +1,19 @@
+{
+  "overwrite": true,
+  "dashboard": {
+    "title": "MySQL · Follow a single trace",
+    "uid": "mysql-pool-trace",
+    "timezone": "utc",
+    "schemaVersion": 39,
+    "time": {"from": "now-1h", "to": "now"},
+    "templating": {"list": [{"type": "textbox", "label": "Trace ID", "name": "trace_id", "hide": 2, "current": {"value": ""}}]},
+    "panels": [
+      {
+        "id": 1, "type": "traces", "title": "MySQL direct   /   $trace_id",
+        "gridPos": {"x": 0, "y": 0, "w": 24, "h": 17},
+        "datasource": {"type": "tempo", "uid": "tempo"},
+        "targets": [{"refId": "A", "queryType": "traceId", "query": "$trace_id"}]
+      }
+    ]
+  }
+}
