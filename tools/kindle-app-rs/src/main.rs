@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
-use kindle_capture::config::{Config, expand_tilde};
+use kindle_capture::config::{AppCaptureConfig, Config, expand_tilde};
 use kindle_capture::image_ops::{parse_crop_box, parse_region, sanitize_book_name};
 use kindle_capture::macos::{AppCaptureOptions, NextKey, capture_book as capture_app};
 use kindle_capture::operations::{DuplicateThresholds, create_pdf, dedupe_tail, trim_images};
@@ -116,6 +116,20 @@ struct AppArgs {
     /// Captured page limit (2000 built in as a disk-usage safeguard).
     #[arg(long)]
     max_pages: Option<usize>,
+    #[command(flatten)]
+    duplicates: DuplicateArgs,
+    #[arg(long)]
+    dup_limit: Option<usize>,
+    #[arg(long)]
+    min_pages: Option<usize>,
+    #[arg(long, value_enum)]
+    next_key: Option<NextKey>,
+    #[arg(long)]
+    overwrite: bool,
+}
+
+#[derive(Debug, Args)]
+struct DuplicateArgs {
     /// Maximum dHash distance for duplicate detection (3 built in).
     #[arg(long)]
     dup_threshold: Option<u32>,
@@ -126,14 +140,17 @@ struct AppArgs {
     dup_size_kb: Option<f64>,
     #[arg(long)]
     dup_size_ratio: Option<f64>,
-    #[arg(long)]
-    dup_limit: Option<usize>,
-    #[arg(long)]
-    min_pages: Option<usize>,
-    #[arg(long, value_enum)]
-    next_key: Option<NextKey>,
-    #[arg(long)]
-    overwrite: bool,
+}
+
+impl DuplicateArgs {
+    fn thresholds(self, defaults: &AppCaptureConfig) -> DuplicateThresholds {
+        DuplicateThresholds {
+            hash_distance: self.dup_threshold.unwrap_or(defaults.duplicate_threshold),
+            mean_difference: self.dup_diff_mean.unwrap_or(defaults.duplicate_diff_mean),
+            size_kb: self.dup_size_kb.or(defaults.duplicate_size_kb),
+            size_ratio: self.dup_size_ratio.or(defaults.duplicate_size_ratio),
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -168,16 +185,8 @@ struct TrimArgs {
 struct DedupeArgs {
     #[arg(long)]
     input: PathBuf,
-    /// Maximum dHash distance for duplicate detection (3 built in).
-    #[arg(long)]
-    dup_threshold: Option<u32>,
-    /// Maximum mean pixel difference for duplicate detection (3.0 built in).
-    #[arg(long)]
-    dup_diff_mean: Option<f64>,
-    #[arg(long)]
-    dup_size_kb: Option<f64>,
-    #[arg(long)]
-    dup_size_ratio: Option<f64>,
+    #[command(flatten)]
+    duplicates: DuplicateArgs,
     #[arg(long)]
     min_pages: Option<usize>,
     #[arg(long)]
@@ -266,6 +275,7 @@ async fn run_web(args: WebArgs, config: &Config) -> Result<()> {
 
 fn run_app(args: AppArgs, config: &Config) -> Result<()> {
     let app = &config.app_capture;
+    let thresholds = args.duplicates.thresholds(app);
     let output = args
         .output
         .unwrap_or_else(|| expand_tilde(&app.output_dir).join(sanitize_book_name(&args.book)));
@@ -288,10 +298,10 @@ fn run_app(args: AppArgs, config: &Config) -> Result<()> {
         wait_after_turn: args.wait_after_turn.unwrap_or(app.wait_after_turn),
         initial_wait: args.initial_wait.unwrap_or(app.initial_wait),
         max_pages: args.max_pages.or(app.max_pages),
-        duplicate_threshold: args.dup_threshold.unwrap_or(app.duplicate_threshold),
-        duplicate_diff_mean: args.dup_diff_mean.unwrap_or(app.duplicate_diff_mean),
-        duplicate_size_kb: args.dup_size_kb.or(app.duplicate_size_kb),
-        duplicate_size_ratio: args.dup_size_ratio.or(app.duplicate_size_ratio),
+        duplicate_threshold: thresholds.hash_distance,
+        duplicate_diff_mean: thresholds.mean_difference,
+        duplicate_size_kb: thresholds.size_kb,
+        duplicate_size_ratio: thresholds.size_ratio,
         duplicate_limit: args.dup_limit.unwrap_or(app.duplicate_limit),
         min_pages: args.min_pages.unwrap_or(app.min_pages),
         next_key: args.next_key.unwrap_or(app.next_key),
@@ -341,12 +351,7 @@ fn run_dedupe(args: DedupeArgs, config: &Config) -> Result<()> {
     let app = &config.app_capture;
     let summary = dedupe_tail(
         &args.input,
-        DuplicateThresholds {
-            hash_distance: args.dup_threshold.unwrap_or(app.duplicate_threshold),
-            mean_difference: args.dup_diff_mean.unwrap_or(app.duplicate_diff_mean),
-            size_kb: args.dup_size_kb.or(app.duplicate_size_kb),
-            size_ratio: args.dup_size_ratio.or(app.duplicate_size_ratio),
-        },
+        args.duplicates.thresholds(app),
         args.min_pages.unwrap_or(app.min_pages),
         args.apply,
     )?;

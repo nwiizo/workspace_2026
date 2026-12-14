@@ -7,7 +7,7 @@ use chrono::Local;
 use serde_json::{Value, json};
 
 pub use crate::image_ops::DuplicateThresholds;
-use crate::image_ops::{CropBox, compare_image_files, is_duplicate, list_page_images};
+use crate::image_ops::{CropBox, ImageFingerprint, is_duplicate, list_page_images};
 use crate::metadata::write_json_atomic;
 pub use crate::pdf::{PdfSummary, create_pdf};
 
@@ -110,73 +110,31 @@ pub fn dedupe_tail(
     apply: bool,
 ) -> Result<DedupeSummary> {
     ensure!(min_pages > 0, "min_pages must be greater than zero");
-    ensure!(
-        thresholds.mean_difference.is_finite() && thresholds.mean_difference >= 0.0,
-        "mean difference must be a non-negative finite number"
-    );
-    ensure!(
-        thresholds
-            .size_kb
-            .is_none_or(|value| value.is_finite() && value >= 0.0),
-        "size threshold must be a non-negative finite number"
-    );
-    ensure!(
-        thresholds
-            .size_ratio
-            .is_none_or(|value| value.is_finite() && value >= 0.0),
-        "size ratio must be a non-negative finite number"
-    );
-    let pages = list_page_images(input)?;
-    if pages.len() < 2 {
-        return Ok(DedupeSummary {
-            duplicates: Vec::new(),
-            applied: apply,
-        });
-    }
+    thresholds.validate("")?;
 
-    let mut duplicates = Vec::new();
-    let mut index = pages.len() - 1;
-    while index > 0 && pages.len() - duplicates.len() > min_pages {
-        if images_are_duplicates(&pages[index - 1], &pages[index], thresholds)? {
-            duplicates.push(pages[index].clone());
-            index -= 1;
-        } else {
+    let mut pages = list_page_images(input)?;
+    let mut keep = pages.len();
+    let mut next = None;
+    while keep > min_pages {
+        let earlier = ImageFingerprint::read(&pages[keep - 2])?;
+        let later = match next {
+            Some(image) => image,
+            None => ImageFingerprint::read(&pages[keep - 1])?,
+        };
+        // The earlier page is the size reference even when walking backwards.
+        if !is_duplicate(earlier.compare(&later), thresholds) {
             break;
         }
+        next = Some(earlier);
+        keep -= 1;
     }
+    let duplicates = pages.split_off(keep);
 
     if apply && !duplicates.is_empty() {
-        let trash = input.join(".dedupe-trash");
-        for path in &duplicates {
-            let destination = trash.join(
-                path.file_name()
-                    .context("duplicate image does not have a file name")?,
-            );
-            ensure!(
-                !destination.exists(),
-                "refusing to overwrite recoverable file: {}",
-                destination.display()
-            );
-        }
-        fs::create_dir_all(&trash)
-            .with_context(|| format!("failed to create recovery directory: {}", trash.display()))?;
-        for path in &duplicates {
-            let destination = trash.join(
-                path.file_name()
-                    .context("duplicate image does not have a file name")?,
-            );
-            fs::rename(path, &destination).with_context(|| {
-                format!(
-                    "failed to move duplicate {} to {}",
-                    path.display(),
-                    destination.display()
-                )
-            })?;
-        }
+        move_to_recovery(input, &duplicates)?;
         update_capture_metadata(input, &duplicates)?;
     }
 
-    duplicates.reverse();
     Ok(DedupeSummary {
         duplicates,
         applied: apply,
@@ -211,13 +169,33 @@ fn page_number(path: &Path) -> Option<u64> {
         .ok()
 }
 
-fn images_are_duplicates(
-    left_path: &Path,
-    right_path: &Path,
-    thresholds: DuplicateThresholds,
-) -> Result<bool> {
-    let similarity = compare_image_files(left_path, right_path)?;
-    Ok(is_duplicate(similarity, thresholds))
+fn move_to_recovery(input: &Path, duplicates: &[PathBuf]) -> Result<()> {
+    let trash = input.join(".dedupe-trash");
+    let mut moves = Vec::with_capacity(duplicates.len());
+    for path in duplicates.iter().rev() {
+        let name = path
+            .file_name()
+            .context("duplicate image does not have a file name")?;
+        let destination = trash.join(name);
+        ensure!(
+            !destination.exists(),
+            "refusing to overwrite recoverable file: {}",
+            destination.display()
+        );
+        moves.push((path, destination));
+    }
+    fs::create_dir_all(&trash)
+        .with_context(|| format!("failed to create recovery directory: {}", trash.display()))?;
+    for (path, destination) in moves {
+        fs::rename(path, &destination).with_context(|| {
+            format!(
+                "failed to move duplicate {} to {}",
+                path.display(),
+                destination.display()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn update_capture_metadata(input: &Path, removed: &[PathBuf]) -> Result<()> {

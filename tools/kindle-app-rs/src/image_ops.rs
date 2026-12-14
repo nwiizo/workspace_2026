@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use image::{DynamicImage, imageops::FilterType};
+use image::{DynamicImage, GrayImage, imageops::FilterType};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Region {
@@ -59,6 +59,22 @@ pub struct DuplicateThresholds {
     pub mean_difference: f64,
     pub size_kb: Option<f64>,
     pub size_ratio: Option<f64>,
+}
+
+impl DuplicateThresholds {
+    pub(crate) fn validate(self, error_prefix: &str) -> Result<()> {
+        for (label, value) in [
+            ("mean difference", Some(self.mean_difference)),
+            ("size threshold", self.size_kb),
+            ("size ratio", self.size_ratio),
+        ] {
+            ensure!(
+                value.is_none_or(|value| value.is_finite() && value >= 0.0),
+                "{error_prefix}{label} must be a non-negative finite number"
+            );
+        }
+        Ok(())
+    }
 }
 
 pub fn is_duplicate(similarity: ImageSimilarity, thresholds: DuplicateThresholds) -> bool {
@@ -219,37 +235,62 @@ pub fn difference_hash(image: &DynamicImage) -> u64 {
     hash
 }
 
-pub fn mean_image_difference(left: &DynamicImage, right: &DynamicImage) -> f64 {
-    let left = left.resize_exact(64, 64, FilterType::Lanczos3).to_luma8();
-    let right = right.resize_exact(64, 64, FilterType::Lanczos3).to_luma8();
+fn thumbnail(image: &DynamicImage) -> GrayImage {
+    image.resize_exact(64, 64, FilterType::Lanczos3).to_luma8()
+}
+
+fn mean_difference(left: &GrayImage, right: &GrayImage) -> f64 {
     let total = left
         .pixels()
         .zip(right.pixels())
         .map(|(left, right)| u64::from(left[0].abs_diff(right[0])))
         .sum::<u64>();
-    total as f64 / f64::from(64 * 64)
+    total as f64 / f64::from(left.width() * left.height())
+}
+
+pub fn mean_image_difference(left: &DynamicImage, right: &DynamicImage) -> f64 {
+    mean_difference(&thumbnail(left), &thumbnail(right))
+}
+
+/// Keep only the data needed for the next comparison and capture metadata.
+pub(crate) struct ImageFingerprint {
+    pub(crate) hash: u64,
+    pub(crate) size_kb: f64,
+    thumbnail: GrayImage,
+}
+
+impl ImageFingerprint {
+    pub(crate) fn read(path: &Path) -> Result<Self> {
+        Self::read_with_label(path, "image")
+    }
+
+    pub(crate) fn read_with_label(path: &Path, label: &str) -> Result<Self> {
+        let image = image::open(path)
+            .with_context(|| format!("failed to open {label}: {}", path.display()))?;
+        Ok(Self {
+            hash: difference_hash(&image),
+            size_kb: std::fs::metadata(path)?.len() as f64 / 1024.0,
+            thumbnail: thumbnail(&image),
+        })
+    }
+
+    pub(crate) fn compare(&self, next: &Self) -> ImageSimilarity {
+        let size_delta_kb = (self.size_kb - next.size_kb).abs();
+        ImageSimilarity {
+            hash_distance: (self.hash ^ next.hash).count_ones(),
+            mean_difference: mean_difference(&self.thumbnail, &next.thumbnail),
+            size_delta_kb,
+            size_ratio: if self.size_kb > 0.0 {
+                size_delta_kb / self.size_kb
+            } else {
+                0.0
+            },
+        }
+    }
 }
 
 pub fn compare_image_files(left_path: &Path, right_path: &Path) -> Result<ImageSimilarity> {
-    let left = image::open(left_path)
-        .with_context(|| format!("failed to open image: {}", left_path.display()))?;
-    let right = image::open(right_path)
-        .with_context(|| format!("failed to open image: {}", right_path.display()))?;
-    let hash_distance = (difference_hash(&left) ^ difference_hash(&right)).count_ones();
-    let mean_difference = mean_image_difference(&left, &right);
-    let left_size = std::fs::metadata(left_path)?.len() as f64 / 1024.0;
-    let right_size = std::fs::metadata(right_path)?.len() as f64 / 1024.0;
-    let size_delta_kb = (left_size - right_size).abs();
-    let size_ratio = if left_size > 0.0 {
-        size_delta_kb / left_size
-    } else {
-        0.0
-    };
-
-    Ok(ImageSimilarity {
-        hash_distance,
-        mean_difference,
-        size_delta_kb,
-        size_ratio,
-    })
+    let left = ImageFingerprint::read(left_path)?;
+    let right = ImageFingerprint::read(right_path)?;
+    Ok(left.compare(&right))
 }

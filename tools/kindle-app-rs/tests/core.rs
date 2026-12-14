@@ -2,8 +2,8 @@ use std::fs;
 
 use image::{DynamicImage, GrayImage, Luma};
 use kindle_capture::image_ops::{
-    CropBox, Region, difference_hash, list_page_images, mean_image_difference, parse_crop_box,
-    parse_region, sanitize_book_name,
+    CropBox, Region, compare_image_files, difference_hash, list_page_images, mean_image_difference,
+    parse_crop_box, parse_region, sanitize_book_name,
 };
 use tempfile::tempdir;
 
@@ -78,4 +78,24 @@ fn image_similarity_is_zero_for_equal_images_and_nonzero_for_changed_images() {
     assert_eq!(difference_hash(&left), difference_hash(&same));
     assert_eq!(mean_image_difference(&left, &same), 0.0);
     assert!(mean_image_difference(&left, &changed) > 0.0);
+}
+
+#[test]
+fn file_comparison_measures_size_change_relative_to_the_earlier_page() {
+    let directory = tempdir().unwrap();
+    let first = directory.path().join("first.png");
+    let second = directory.path().join("second.png");
+    let gradient = GrayImage::from_fn(64, 64, |x, _| Luma([255 - u8::try_from(x * 4).unwrap()]));
+    let black = GrayImage::new(32, 32);
+    gradient.save(&first).unwrap();
+    black.save(&second).unwrap();
+    let first_bytes = fs::metadata(&first).unwrap().len();
+    let delta = first_bytes.abs_diff(fs::metadata(&second).unwrap().len()) as f64;
+    assert!(delta > 0.0);
+
+    let metrics = compare_image_files(&first, &second).unwrap();
+    assert_eq!(metrics.hash_distance, 64);
+    assert_eq!(metrics.mean_difference, 129.0);
+    assert_eq!(metrics.size_delta_kb, delta / 1024.0);
+    assert_eq!(metrics.size_ratio, delta / first_bytes as f64);
 }

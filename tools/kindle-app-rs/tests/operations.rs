@@ -6,6 +6,13 @@ use kindle_capture::image_ops::CropBox;
 use kindle_capture::operations::{DuplicateThresholds, create_pdf, dedupe_tail, trim_images};
 use tempfile::tempdir;
 
+const ZERO_TOLERANCE: DuplicateThresholds = DuplicateThresholds {
+    hash_distance: 0,
+    mean_difference: 0.0,
+    size_kb: None,
+    size_ratio: None,
+};
+
 fn save_fixture(path: &Path, width: u32, height: u32, value: u8) {
     let image = RgbImage::from_pixel(width, height, Rgb([value, value, value]));
     image.save_with_format(path, ImageFormat::Png).unwrap();
@@ -54,20 +61,32 @@ fn dedupe_is_a_dry_run_by_default_and_apply_moves_recoverable_files() {
     save_fixture(&input.join("page_0002.png"), 32, 32, 255);
     save_fixture(&input.join("page_0003.png"), 32, 32, 255);
 
-    let thresholds = DuplicateThresholds {
-        hash_distance: 0,
-        mean_difference: 0.0,
-        size_kb: None,
-        size_ratio: None,
-    };
-    let preview = dedupe_tail(input, thresholds, 1, false).unwrap();
+    let preview = dedupe_tail(input, ZERO_TOLERANCE, 1, false).unwrap();
     assert_eq!(preview.duplicates.len(), 1);
     assert!(input.join("page_0003.png").exists());
 
-    let applied = dedupe_tail(input, thresholds, 1, true).unwrap();
+    let applied = dedupe_tail(input, ZERO_TOLERANCE, 1, true).unwrap();
     assert_eq!(applied.duplicates.len(), 1);
     assert!(!input.join("page_0003.png").exists());
     assert!(input.join(".dedupe-trash/page_0003.png").exists());
+}
+
+#[test]
+fn dedupe_checks_all_recovery_paths_before_moving_any_pages() {
+    let directory = tempdir().unwrap();
+    let input = directory.path();
+    for page in 1..=3 {
+        save_fixture(&input.join(format!("page_{page}.png")), 32, 32, 0);
+    }
+    let trash = input.join(".dedupe-trash");
+    fs::create_dir(&trash).unwrap();
+    fs::write(trash.join("page_2.png"), b"keep").unwrap();
+
+    let error = dedupe_tail(input, ZERO_TOLERANCE, 1, true).unwrap_err();
+    assert!(error.to_string().contains("refusing to overwrite"));
+    assert_eq!(fs::read(trash.join("page_2.png")).unwrap(), b"keep");
+    assert!(input.join("page_2.png").is_file());
+    assert!(input.join("page_3.png").is_file());
 }
 
 #[test]
@@ -95,18 +114,7 @@ fn dedupe_updates_web_pages_by_page_number_without_adding_top_level_fields() {
     )
     .unwrap();
 
-    dedupe_tail(
-        input,
-        DuplicateThresholds {
-            hash_distance: 0,
-            mean_difference: 0.0,
-            size_kb: None,
-            size_ratio: None,
-        },
-        1,
-        true,
-    )
-    .unwrap();
+    dedupe_tail(input, ZERO_TOLERANCE, 1, true).unwrap();
 
     let metadata: serde_json::Value =
         serde_json::from_slice(&fs::read(input.join("metadata.json")).unwrap()).unwrap();

@@ -10,8 +10,7 @@ use clap::ValueEnum;
 use serde::Deserialize;
 
 use crate::image_ops::{
-    DuplicateThresholds, ImageSimilarity, Region, compare_image_files, difference_hash,
-    is_duplicate,
+    DuplicateThresholds, ImageFingerprint, ImageSimilarity, Region, is_duplicate,
 };
 use crate::metadata::{AppMetadata, AppPageMetadata, CaptureRegionMetadata, write_json_atomic};
 
@@ -125,22 +124,8 @@ pub fn capture_book(options: &AppCaptureOptions) -> Result<AppMetadata> {
         options.max_pages.is_none_or(|maximum| maximum > 0),
         "max pages must be greater than zero"
     );
-    ensure!(
-        options.duplicate_diff_mean.is_finite() && options.duplicate_diff_mean >= 0.0,
-        "duplicate mean difference must be a non-negative finite number"
-    );
-    ensure!(
-        options
-            .duplicate_size_kb
-            .is_none_or(|value| value.is_finite() && value >= 0.0),
-        "duplicate size threshold must be a non-negative finite number"
-    );
-    ensure!(
-        options
-            .duplicate_size_ratio
-            .is_none_or(|value| value.is_finite() && value >= 0.0),
-        "duplicate size ratio must be a non-negative finite number"
-    );
+    let thresholds = duplicate_thresholds(options);
+    thresholds.validate("duplicate ")?;
     if !options.overwrite {
         crate::capture_output::prepare(&options.output, false)?;
     }
@@ -161,71 +146,7 @@ pub fn capture_book(options: &AppCaptureOptions) -> Result<AppMetadata> {
         thread::sleep(Duration::from_secs_f64(options.initial_wait));
     }
 
-    let mut pages = Vec::new();
-    let mut previous_path: Option<PathBuf> = None;
-    let mut duplicate_streak = 0_usize;
-    let mut attempts = 0_usize;
-    let page_limit = options.max_pages.unwrap_or(2_000);
-
-    loop {
-        let page_number = pages.len() + 1;
-        let filename = format!("page_{page_number:04}.png");
-        let final_path = options.output.join(&filename);
-        let pending_path = options
-            .output
-            .join(crate::capture_output::pending_page_name(page_number));
-        capture_region(region, &pending_path)?;
-        attempts += 1;
-
-        let similarity = previous_path
-            .as_deref()
-            .map(|previous| compare_image_files(previous, &pending_path))
-            .transpose()?;
-        if similarity.is_some_and(|metrics| is_duplicate(metrics, duplicate_thresholds(options))) {
-            duplicate_streak += 1;
-            fs::remove_file(&pending_path).with_context(|| {
-                format!(
-                    "failed to remove duplicate temporary image: {}",
-                    pending_path.display()
-                )
-            })?;
-            eprintln!(
-                "duplicate page detected ({duplicate_streak}/{})",
-                options.duplicate_limit
-            );
-            if attempts >= options.min_pages && duplicate_streak >= options.duplicate_limit {
-                break;
-            }
-            send_next_page(&options.process_name, options.next_key)?;
-            sleep_after_turn(options.wait_after_turn);
-            continue;
-        }
-
-        duplicate_streak = 0;
-        fs::rename(&pending_path, &final_path)
-            .with_context(|| format!("failed to finalize screenshot: {}", final_path.display()))?;
-        let image = image::open(&final_path)
-            .with_context(|| format!("failed to open screenshot: {}", final_path.display()))?;
-        let hash = difference_hash(&image);
-        let size_kb = fs::metadata(&final_path)?.len() as f64 / 1024.0;
-        pages.push(app_page_metadata(
-            page_number,
-            filename,
-            hash,
-            size_kb,
-            similarity,
-        ));
-        previous_path = Some(final_path);
-        eprintln!("captured page {page_number}");
-
-        if pages.len() >= page_limit {
-            eprintln!("reached page limit: {page_limit}");
-            break;
-        }
-        send_next_page(&options.process_name, options.next_key)?;
-        sleep_after_turn(options.wait_after_turn);
-    }
-
+    let pages = capture_pages(options, region, thresholds)?;
     let metadata = AppMetadata {
         source: "app".into(),
         book: options.book.clone(),
@@ -254,6 +175,83 @@ pub fn capture_book(options: &AppCaptureOptions) -> Result<AppMetadata> {
     Ok(metadata)
 }
 
+fn capture_pages(
+    options: &AppCaptureOptions,
+    region: Region,
+    thresholds: DuplicateThresholds,
+) -> Result<Vec<AppPageMetadata>> {
+    let page_limit = options.max_pages.unwrap_or(2_000);
+    let mut pages = Vec::new();
+    let mut previous = None;
+    let mut duplicate_streak = 0;
+
+    for attempt in 1.. {
+        let page = pages.len() + 1;
+        let captured = capture_page(&options.output, region, page, previous.as_ref(), thresholds)?;
+        if let Some((metadata, fingerprint)) = captured {
+            pages.push(metadata);
+            previous = Some(fingerprint);
+            duplicate_streak = 0;
+            eprintln!("captured page {page}");
+            if pages.len() >= page_limit {
+                eprintln!("reached page limit: {page_limit}");
+                break;
+            }
+        } else {
+            duplicate_streak += 1;
+            eprintln!(
+                "duplicate page detected ({duplicate_streak}/{})",
+                options.duplicate_limit
+            );
+            if attempt >= options.min_pages && duplicate_streak >= options.duplicate_limit {
+                break;
+            }
+        }
+        send_next_page(&options.process_name, options.next_key)?;
+        sleep_after_turn(options.wait_after_turn);
+    }
+    Ok(pages)
+}
+
+fn capture_page(
+    output: &Path,
+    region: Region,
+    page: usize,
+    previous: Option<&ImageFingerprint>,
+    thresholds: DuplicateThresholds,
+) -> Result<Option<(AppPageMetadata, ImageFingerprint)>> {
+    let filename = format!("page_{page:04}.png");
+    let final_path = output.join(&filename);
+    let pending = output.join(crate::capture_output::pending_page_name(page));
+    capture_region(region, &pending)?;
+    let finalize = || {
+        fs::rename(&pending, &final_path)
+            .with_context(|| format!("failed to finalize screenshot: {}", final_path.display()))
+    };
+    let (current, similarity) = if let Some(previous) = previous {
+        let current = ImageFingerprint::read(&pending)?;
+        let metrics = previous.compare(&current);
+        if is_duplicate(metrics, thresholds) {
+            fs::remove_file(&pending).with_context(|| {
+                format!(
+                    "failed to remove duplicate temporary image: {}",
+                    pending.display()
+                )
+            })?;
+            return Ok(None);
+        }
+        finalize()?;
+        (current, Some(metrics))
+    } else {
+        // The first page is always kept, even if decoding it fails.
+        finalize()?;
+        let current = ImageFingerprint::read_with_label(&final_path, "screenshot")?;
+        (current, None)
+    };
+    let metadata = app_page_metadata(page, filename, &current, similarity);
+    Ok(Some((metadata, current)))
+}
+
 fn duplicate_thresholds(options: &AppCaptureOptions) -> DuplicateThresholds {
     DuplicateThresholds {
         hash_distance: options.duplicate_threshold,
@@ -266,18 +264,17 @@ fn duplicate_thresholds(options: &AppCaptureOptions) -> DuplicateThresholds {
 fn app_page_metadata(
     page: usize,
     file: String,
-    hash: u64,
-    size_kb: f64,
+    image: &ImageFingerprint,
     similarity: Option<ImageSimilarity>,
 ) -> AppPageMetadata {
     AppPageMetadata {
         page,
         file,
         timestamp: Local::now().to_rfc3339(),
-        hash: format!("{hash:016x}"),
+        hash: format!("{:016x}", image.hash),
         hash_distance: similarity.map(|metrics| metrics.hash_distance),
         mean_diff: similarity.map(|metrics| round(metrics.mean_difference, 4)),
-        size_kb: round(size_kb, 2),
+        size_kb: round(image.size_kb, 2),
         size_delta_kb: similarity.map(|metrics| round(metrics.size_delta_kb, 2)),
         size_delta_ratio: similarity.map(|metrics| round(metrics.size_ratio, 6)),
     }
