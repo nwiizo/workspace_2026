@@ -6,6 +6,8 @@ Rust向け形式検証ツールを、同じ料金計算とAxumサービスで実
 
 同じ割引計算をLeanと比較する例は [Discount.lean](lean/Discount.lean) にあります。elanがある環境で `cd lean`、`lean Discount.lean` の順に実行すると、指定版のLeanで「すべての自然数価格と0〜100の整数の割引率について、請求額は元の価格以下」を検査できます。Rustの固定幅整数でのオーバーフローは、下記のKaniサンプルで確かめます。
 
+[Annealの例](anneal/README.md) では、割引率が0〜100に収まるかを判定するRust関数から、コンパイラの中間表現（MIR）を取り出してLeanで検証します。Kaniの例と同じく、101%まで許す変更を加えるとどうなるかも試せます。
+
 ## サービスの検証境界
 
 対象は`DiscountRate`と`apply_discount`からなる純粋なドメインcrateです。
@@ -77,5 +79,6 @@ percentage、ID、index、buffer lengthなど、値域や大小関係を関数�
 - `flux/`: refinement、意図的な誤例、Axum service
 - `creusot/`: Creusotの正例・誤例とmacOS向け最小Nix flake
 - `prusti/`: Prustiの正例・誤例とRosetta環境の記録
+- `anneal/`: 割引率の境界を判定するRustライブラリ、Leanの仕様と証明、101%を受理する誤例
 
 各ディレクトリのREADMEに、実行コマンドと期待結果を記載しています。Kani、Verus、Fluxの`scripts/verify.sh`は、通常testと正例の成功に加え、意図的な誤例を各検証器が拒否することまで成功条件にします。

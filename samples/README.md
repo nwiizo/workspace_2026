@@ -12,7 +12,7 @@ The laboratory. Expect explosions.
 | [ory-kratos-verification](./ory-kratos-verification/) | Identity management verification with Ory Kratos | Docker, Ory Kratos, Hydra |
 | [ory-keto-verification](./ory-keto-verification/) | Authorization (Zanzibar) verification with Ory Keto | Docker, Ory Keto |
 | [cargo-mutants-sample](./cargo-mutants-sample/) | Mutation testing experiments | Rust, cargo-mutants |
-| [rust-formal-verification](./rust-formal-verification/) | Rust formal verification tool evaluation with executable examples | Rust, Kani, Creusot, Prusti, Verus, Flux |
+| [rust-formal-verification](./rust-formal-verification/) | Rust formal verification tool evaluation with executable examples | Rust, Kani, Creusot, Prusti, Verus, Flux, Lean, Anneal |
 | [live-seat-booking](./live-seat-booking/) | ライブの最後の1席をめぐる仮予約・遅い入金・返金を扱う予約API | Rust, Axum, SQLite, Kani |
 | [stock-count-format](./stock-count-format/) | 棚卸し端末の新旧保存形式とロールバック時の読み書き | Rust, Kani |
 | [thirty-seconds-silence](./thirty-seconds-silence/) | Blog sample code: hypothesis-driven problem solving | Python |
