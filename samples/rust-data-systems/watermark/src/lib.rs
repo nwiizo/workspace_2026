@@ -17,51 +17,84 @@ pub struct WindowResult {
     pub count: usize,
 }
 
+/// Both clocks aggregate the same way. Each open window only needs a sum and count.
+struct Windows {
+    size: u64,
+    open: BTreeMap<u64, WindowResult>,
+    results: Vec<WindowResult>,
+}
+
+impl Windows {
+    fn new(size: u64) -> Self {
+        Self {
+            size,
+            open: BTreeMap::new(),
+            results: Vec::new(),
+        }
+    }
+
+    fn record(&mut self, time: u64, value: i64, closed_through: u64) -> bool {
+        let window_start = time / self.size * self.size;
+        let window_end = window_start.saturating_add(self.size);
+        if window_end <= closed_through {
+            return false;
+        }
+        let window = self.open.entry(window_start).or_insert(WindowResult {
+            window_start,
+            window_end,
+            sum: 0,
+            count: 0,
+        });
+        window.sum += value;
+        window.count += 1;
+        true
+    }
+
+    fn close_through(&mut self, cutoff: u64) {
+        while let Some(first) = self.open.first_entry() {
+            if first.get().window_end > cutoff {
+                break;
+            }
+            self.results.push(first.remove());
+        }
+    }
+}
+
 /// Tumbling window aggregator based on event time.
 pub struct EventTimeWindowing {
-    window_size: u64,
-    /// Buffered events per window: window_start -> events
-    windows: BTreeMap<u64, Vec<Event>>,
+    windows: Windows,
     /// Current watermark: "no more events before this time"
     watermark: u64,
-    /// Completed (emitted) window results
-    results: Vec<WindowResult>,
     /// Allowed lateness beyond watermark
     allowed_lateness: u64,
     /// Late events that were dropped
-    dropped_late: Vec<Event>,
+    dropped_late: usize,
 }
 
 impl EventTimeWindowing {
     pub fn new(window_size: u64, allowed_lateness: u64) -> Self {
         Self {
-            window_size,
-            windows: BTreeMap::new(),
+            windows: Windows::new(window_size),
             watermark: 0,
-            results: Vec::new(),
             allowed_lateness,
-            dropped_late: Vec::new(),
+            dropped_late: 0,
         }
     }
 
-    /// Determine which window an event belongs to.
-    fn window_for(&self, event_time: u64) -> u64 {
-        (event_time / self.window_size) * self.window_size
+    /// Windows ending at or before this time have already closed.
+    fn closed_through(&self) -> u64 {
+        self.watermark.saturating_sub(self.allowed_lateness)
     }
 
     /// Process an event. Returns true if accepted, false if dropped as late.
     pub fn process_event(&mut self, event: Event) -> bool {
-        let window_start = self.window_for(event.event_time);
-        let window_end = window_start + self.window_size;
-
-        // Check if the event is too late (window already closed beyond allowed lateness)
-        if window_end + self.allowed_lateness < self.watermark {
-            self.dropped_late.push(event);
-            return false;
+        let accepted = self
+            .windows
+            .record(event.event_time, event.value, self.closed_through());
+        if !accepted {
+            self.dropped_late += 1;
         }
-
-        self.windows.entry(window_start).or_default().push(event);
-        true
+        accepted
     }
 
     /// Advance the watermark. Triggers emission of any completed windows.
@@ -71,46 +104,16 @@ impl EventTimeWindowing {
         }
         self.watermark = new_watermark;
 
-        // Emit windows whose end time + allowed_lateness <= watermark
-        let mut to_emit = Vec::new();
-        for &window_start in self.windows.keys() {
-            let window_end = window_start + self.window_size;
-            if window_end + self.allowed_lateness <= self.watermark {
-                to_emit.push(window_start);
-            }
-        }
-
-        for window_start in to_emit {
-            if let Some(events) = self.windows.remove(&window_start) {
-                let sum: i64 = events.iter().map(|e| e.value).sum();
-                let count = events.len();
-                self.results.push(WindowResult {
-                    window_start,
-                    window_end: window_start + self.window_size,
-                    sum,
-                    count,
-                });
-            }
-        }
+        self.windows.close_through(self.closed_through());
     }
 
     /// Force-emit all remaining windows (flush on shutdown).
     pub fn flush(&mut self) {
-        let windows: BTreeMap<u64, Vec<Event>> = std::mem::take(&mut self.windows);
-        for (window_start, events) in windows {
-            let sum: i64 = events.iter().map(|e| e.value).sum::<i64>();
-            let count = events.len();
-            self.results.push(WindowResult {
-                window_start,
-                window_end: window_start + self.window_size,
-                sum,
-                count,
-            });
-        }
+        self.windows.close_through(u64::MAX);
     }
 
     pub fn results(&self) -> &[WindowResult] {
-        &self.results
+        &self.windows.results
     }
 
     pub fn watermark(&self) -> u64 {
@@ -118,75 +121,38 @@ impl EventTimeWindowing {
     }
 
     pub fn dropped_late_count(&self) -> usize {
-        self.dropped_late.len()
+        self.dropped_late
     }
 }
 
 /// Tumbling window aggregator based on processing time.
 /// Demonstrates how backlog replay breaks processing-time windows.
 pub struct ProcessingTimeWindowing {
-    window_size: u64,
-    windows: BTreeMap<u64, Vec<Event>>,
-    results: Vec<WindowResult>,
+    windows: Windows,
 }
 
 impl ProcessingTimeWindowing {
     pub fn new(window_size: u64) -> Self {
         Self {
-            window_size,
-            windows: BTreeMap::new(),
-            results: Vec::new(),
+            windows: Windows::new(window_size),
         }
     }
 
-    fn window_for(&self, processing_time: u64) -> u64 {
-        (processing_time / self.window_size) * self.window_size
-    }
-
     pub fn process_event(&mut self, event: Event) {
-        let window_start = self.window_for(event.processing_time);
-        self.windows.entry(window_start).or_default().push(event);
+        self.windows.record(event.processing_time, event.value, 0);
     }
 
     /// Close windows before the given processing time.
     pub fn close_windows_before(&mut self, processing_time: u64) {
-        let mut to_emit = Vec::new();
-        for &window_start in self.windows.keys() {
-            if window_start + self.window_size <= processing_time {
-                to_emit.push(window_start);
-            }
-        }
-
-        for window_start in to_emit {
-            if let Some(events) = self.windows.remove(&window_start) {
-                let sum: i64 = events.iter().map(|e| e.value).sum();
-                let count = events.len();
-                self.results.push(WindowResult {
-                    window_start,
-                    window_end: window_start + self.window_size,
-                    sum,
-                    count,
-                });
-            }
-        }
+        self.windows.close_through(processing_time);
     }
 
     pub fn flush(&mut self) {
-        let windows: BTreeMap<u64, Vec<Event>> = std::mem::take(&mut self.windows);
-        for (window_start, events) in windows {
-            let sum: i64 = events.iter().map(|e| e.value).sum::<i64>();
-            let count = events.len();
-            self.results.push(WindowResult {
-                window_start,
-                window_end: window_start + self.window_size,
-                sum,
-                count,
-            });
-        }
+        self.windows.close_through(u64::MAX);
     }
 
     pub fn results(&self) -> &[WindowResult] {
-        &self.results
+        &self.windows.results
     }
 }
 
@@ -314,6 +280,23 @@ mod tests {
         assert_eq!(w.results().len(), 1);
         assert_eq!(w.results()[0].sum, 3);
         assert_eq!(w.results()[0].count, 2);
+    }
+
+    #[test]
+    fn an_emitted_window_cannot_reopen_at_the_lateness_boundary() {
+        for lateness in [0, 500] {
+            let mut w = EventTimeWindowing::new(1000, lateness);
+            w.advance_watermark(999 + lateness);
+            assert!(w.process_event(make_event(999, 1000, 1)));
+            w.advance_watermark(1000 + lateness);
+            assert!(!w.process_event(make_event(999, 1500, 2)));
+            assert!(w.process_event(make_event(1000, 1500, 3)));
+            w.flush();
+            assert_eq!(w.dropped_late_count(), 1);
+            assert_eq!(w.results().len(), 2);
+            assert_eq!(w.results()[0].sum, 1);
+            assert_eq!(w.results()[1].sum, 3);
+        }
     }
 
     #[test]
