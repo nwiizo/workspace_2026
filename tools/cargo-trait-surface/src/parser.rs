@@ -1,8 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use design_gate_core::line_for_range;
 use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasGenericParams, HasName, HasVisibility};
-use ra_ap_syntax::{Edition, SourceFile, SyntaxKind, SyntaxNode, TextRange};
+use ra_ap_syntax::{Edition, SourceFile, SyntaxKind, SyntaxNode};
 
 use crate::error::{Error, Result};
 
@@ -598,15 +599,6 @@ fn compact_tokens(node: &SyntaxNode) -> String {
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("")
-}
-
-fn line_for_range(source: &str, range: TextRange) -> usize {
-    let start = u32::from(range.start()) as usize;
-    source[..start.min(source.len())]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1
 }
 
 fn relative_path(root: &Path, path: &Path) -> String {

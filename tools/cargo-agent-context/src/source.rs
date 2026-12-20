@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use design_gate_core::{RustFileWalkerOptions, relative_path_string, rust_files};
+use design_gate_core::{RustFileWalkerOptions, line_for_range, relative_path_string, rust_files};
 use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasGenericParams, HasName, HasVisibility};
-use ra_ap_syntax::{Edition, SourceFile, SyntaxKind, SyntaxNode, TextRange};
+use ra_ap_syntax::{Edition, SourceFile, SyntaxKind, SyntaxNode};
 use rayon::prelude::*;
 
 use crate::error::{Error, Result};
@@ -375,15 +375,6 @@ fn compact_text_without_attrs(text: &str) -> String {
 
 fn compact_text(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn line_for_range(source: &str, range: TextRange) -> usize {
-    let offset = usize::from(range.start());
-    source[..offset.min(source.len())]
-        .bytes()
-        .filter(|b| *b == b'\n')
-        .count()
-        + 1
 }
 
 fn public_reachable<N: HasVisibility>(syntax: &SyntaxNode, node: &N) -> bool {

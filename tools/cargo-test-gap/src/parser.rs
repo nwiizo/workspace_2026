@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use design_gate_core::relative_path_string;
+use design_gate_core::{line_for_range, relative_path_string};
 use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasName, HasVisibility};
-use ra_ap_syntax::{Edition, SourceFile, SyntaxKind, SyntaxNode, TextRange};
+use ra_ap_syntax::{Edition, SourceFile, SyntaxKind, SyntaxNode};
 
 use crate::error::{Error, Result};
 
@@ -245,15 +245,6 @@ fn belongs_to_nested_fn(root: &SyntaxNode, node: &SyntaxNode) -> bool {
         .skip(1)
         .take_while(|ancestor| ancestor != root)
         .any(|ancestor| ast::Fn::cast(ancestor).is_some())
-}
-
-fn line_for_range(source: &str, range: TextRange) -> usize {
-    let start = u32::from(range.start()) as usize;
-    source[..start.min(source.len())]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1
 }
 
 fn disambiguate(counts: &mut HashMap<String, usize>, base: String) -> String {

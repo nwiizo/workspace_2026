@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use design_gate_core::line_for_range;
 use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasName};
 use ra_ap_syntax::{Edition, SourceFile, SyntaxNode, TextRange};
 
@@ -290,15 +291,6 @@ pub(crate) fn is_ident(value: &str) -> bool {
     };
     (first.is_ascii_alphabetic() || first == '_')
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-}
-
-pub(crate) fn line_for_range(source: &str, range: TextRange) -> usize {
-    let start = u32::from(range.start()) as usize;
-    source[..start.min(source.len())]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1
 }
 
 fn disambiguate(counts: &mut HashMap<String, usize>, base: String) -> String {

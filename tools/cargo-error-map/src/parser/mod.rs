@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use design_gate_core::relative_path_string;
+use design_gate_core::{line_for_range, relative_path_string};
 use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasName, HasVisibility, VisibilityKind};
-use ra_ap_syntax::{Edition, SourceFile, SyntaxKind, TextRange};
+use ra_ap_syntax::{Edition, SourceFile, SyntaxKind};
 
 use crate::error::{Error, Result};
 
@@ -334,15 +334,6 @@ fn compact_item_text(text: String) -> String {
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-fn line_for_range(source: &str, range: TextRange) -> usize {
-    let start = u32::from(range.start()) as usize;
-    source[..start.min(source.len())]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1
 }
 
 fn enclosing_function_id(

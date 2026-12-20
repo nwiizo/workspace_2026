@@ -25,3 +25,31 @@ pub use suppress::{SuppressionResult, apply_suppressions, is_suppressed};
 pub use walker::{
     NoRustFiles, RustFileWalkerOptions, relative_path, relative_path_string, rust_files,
 };
+
+/// One-based line containing the start of a syntax range. Offsets are UTF-8 bytes.
+pub fn line_for_range(source: &str, range: ra_ap_syntax::TextRange) -> usize {
+    source
+        .bytes()
+        .take(usize::from(range.start()))
+        .filter(|byte| *byte == b'\n')
+        .count()
+        + 1
+}
+
+#[cfg(test)]
+mod tests {
+    use ra_ap_syntax::TextRange;
+
+    use super::line_for_range;
+
+    #[test]
+    fn reports_lines_from_byte_offsets_including_crlf_and_eof() {
+        let source = "海\r\n空\n";
+        for (offset, line) in [(0, 1), (1, 1), (4, 1), (5, 2), (9, 3), (20, 3)] {
+            assert_eq!(
+                line_for_range(source, TextRange::empty(offset.into())),
+                line
+            );
+        }
+    }
+}

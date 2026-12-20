@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ra_ap_syntax::{AstNode, Edition, SourceFile, SyntaxKind, SyntaxNode};
 
-use crate::{CoreError, Result};
+use crate::{CoreError, Result, line_for_range};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuppressionResult<T> {
@@ -25,26 +25,32 @@ where
     FLine: Fn(&T) -> usize,
     FIssue: Fn(&T) -> &str,
 {
-    let mut cache: HashMap<PathBuf, String> = HashMap::new();
+    let marker = format!("{tool_prefix}-allow:");
+    let mut cache: HashMap<PathBuf, Option<String>> = HashMap::new();
     let mut kept = Vec::new();
     let mut suppressed = 0;
     for issue in issues {
-        let path = file(&issue).to_path_buf();
-        if !cache.contains_key(&path) {
-            let source = fs::read_to_string(&path).map_err(|source| CoreError::ReadFile {
-                path: path.clone(),
+        let source = match cache.entry(file(&issue).to_owned()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let source =
+                    fs::read_to_string(entry.key()).map_err(|source| CoreError::ReadFile {
+                        path: entry.key().clone(),
+                        source,
+                    })?;
+                // Most files have no suppressions. Skip parsing them for every finding.
+                entry.insert(source.contains(&marker).then_some(source))
+            }
+        };
+        if let Some(source) = source
+            && is_suppressed(
                 source,
-            })?;
-            cache.insert(path.clone(), source);
-        }
-        let source = cache.get(&path).expect("source was inserted");
-        if is_suppressed(
-            source,
-            line(&issue),
-            issue_type(&issue),
-            tool_prefix,
-            &issue_matches,
-        ) {
+                line(&issue),
+                issue_type(&issue),
+                tool_prefix,
+                &issue_matches,
+            )
+        {
             suppressed += 1;
             continue;
         }
@@ -60,10 +66,10 @@ pub fn is_suppressed(
     tool_prefix: &str,
     issue_matches: &impl Fn(&str, &str) -> bool,
 ) -> bool {
-    let lines = source.lines().map(str::to_string).collect::<Vec<_>>();
+    let lines = source.lines().collect::<Vec<_>>();
     let idx = line.saturating_sub(1);
     if line_allows(
-        lines.get(idx).map(String::as_str),
+        lines.get(idx).copied(),
         issue_type,
         tool_prefix,
         issue_matches,
@@ -104,7 +110,7 @@ fn line_allows(
 }
 
 fn preceding_comment_allows(
-    lines: &[String],
+    lines: &[&str],
     item_start_line: usize,
     issue_type: &str,
     tool_prefix: &str,
@@ -146,7 +152,7 @@ fn enclosing_item_start_line(root: &SyntaxNode, offset: usize, source: &str) -> 
             best = Some(node);
         }
     }
-    best.map(|node| line_for_offset(source, u32::from(node.text_range().start()) as usize))
+    best.map(|node| line_for_range(source, node.text_range()))
 }
 
 fn is_item_node(node: &SyntaxNode) -> bool {
@@ -181,15 +187,7 @@ fn offset_for_line(source: &str, line: usize) -> usize {
     source.len()
 }
 
-fn line_for_offset(source: &str, offset: usize) -> usize {
-    source[..offset.min(source.len())]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1
-}
-
-fn item_start_before_line(lines: &[String], line: usize) -> Option<usize> {
+fn item_start_before_line(lines: &[&str], line: usize) -> Option<usize> {
     let idx = line.saturating_sub(1);
     for line_idx in (0..=idx).rev() {
         let line = lines.get(line_idx)?;

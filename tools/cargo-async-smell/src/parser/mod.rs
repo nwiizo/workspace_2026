@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use design_gate_core::line_for_range;
 use ra_ap_syntax::ast::{self, AstNode, HasArgList, HasAttrs, HasName};
 use ra_ap_syntax::{Edition, SourceFile, SyntaxKind, SyntaxNode, TextRange};
 
@@ -269,55 +270,29 @@ fn detect_guard_across_await(
     if config.is_allowed(IssueType::GuardAcrossAwait) {
         return;
     }
-    for let_stmt in scope.node.descendants().filter_map(ast::LetStmt::cast) {
-        if excluded_test_context(let_stmt.syntax()) || !is_guard_binding(&let_stmt, aliases) {
-            continue;
-        }
-        let Some(name) = binding_name(&let_stmt) else {
-            continue;
-        };
-        let let_range = let_stmt.syntax().text_range();
-        let block = nearest_block(let_stmt.syntax()).unwrap_or_else(|| scope.node.clone());
-        let Some(await_node) = first_await_after(&block, let_range.end(), source) else {
-            continue;
-        };
-        if has_drop_before(
-            &block,
-            &name,
-            let_range.end(),
-            await_node.text_range().start(),
-            aliases,
-        ) {
-            continue;
-        }
-        findings.push(Finding {
-            issue_type: IssueType::GuardAcrossAwait,
-            risk: RiskAxis::Deadlock,
-            condition: guard_condition(&block, let_range.end(), await_node.text_range().start()),
-            file: file.to_path_buf(),
-            rel_path: rel_path.to_string(),
-            line: line_for_range(source, let_range),
-            function: scope.function.clone(),
-            target: name.clone(),
-            message: format!("synchronous guard `{name}` is live across an .await"),
-            remediation:
-                "Drop the guard before awaiting, narrow the critical section, or switch to an async-aware design."
-                    .to_string(),
-        });
-    }
-    for let_expr in scope.node.descendants().filter_map(ast::LetExpr::cast) {
-        if excluded_test_context(let_expr.syntax()) || !is_guard_let_expr(&let_expr, aliases) {
-            continue;
-        }
-        let Some(pat) = let_expr.pat() else {
-            continue;
-        };
+    let statements = scope
+        .node
+        .descendants()
+        .filter_map(ast::LetStmt::cast)
+        .filter(|stmt| !excluded_test_context(stmt.syntax()) && is_guard_binding(stmt, aliases))
+        .filter_map(|stmt| Some((stmt.syntax().clone(), stmt.pat()?)));
+    let conditions = scope
+        .node
+        .descendants()
+        .filter_map(ast::LetExpr::cast)
+        .filter(|expr| {
+            !excluded_test_context(expr.syntax())
+                && expr.expr().as_ref().is_some_and(is_guard_initializer)
+        })
+        .filter_map(|expr| Some((expr.syntax().clone(), expr.pat()?)));
+
+    for (binding, pat) in statements.chain(conditions) {
         let Some(name) = binding_name_from_pat(pat.syntax()) else {
             continue;
         };
-        let let_range = let_expr.syntax().text_range();
-        let block = nearest_block(let_expr.syntax()).unwrap_or_else(|| scope.node.clone());
-        let Some(await_node) = first_await_after(&block, let_range.end(), source) else {
+        let let_range = binding.text_range();
+        let block = nearest_block(&binding).unwrap_or_else(|| scope.node.clone());
+        let Some(await_node) = first_await_after(&block, let_range.end()) else {
             continue;
         };
         if has_drop_before(
@@ -626,13 +601,6 @@ fn is_guard_binding(let_stmt: &ast::LetStmt, aliases: &ImportAliases) -> bool {
     is_guard_initializer(&initializer)
 }
 
-fn is_guard_let_expr(let_expr: &ast::LetExpr, _aliases: &ImportAliases) -> bool {
-    let Some(initializer) = let_expr.expr() else {
-        return false;
-    };
-    is_guard_initializer(&initializer)
-}
-
 fn is_guard_initializer(initializer: &ast::Expr) -> bool {
     let text = compact_path(initializer.syntax().text().to_string());
     if text.contains("tokio::sync") {
@@ -677,10 +645,6 @@ fn initializer_is_async_guard_await(initializer: &ast::Expr) -> bool {
         .any(|suffix| text.ends_with(suffix))
 }
 
-fn binding_name(let_stmt: &ast::LetStmt) -> Option<String> {
-    binding_name_from_pat(let_stmt.pat()?.syntax())
-}
-
 fn binding_name_from_pat(pat: &SyntaxNode) -> Option<String> {
     let mut last = None;
     for text in pat
@@ -694,17 +658,10 @@ fn binding_name_from_pat(pat: &SyntaxNode) -> Option<String> {
     last
 }
 
-fn first_await_after(
-    block: &SyntaxNode,
-    after: ra_ap_syntax::TextSize,
-    source: &str,
-) -> Option<SyntaxNode> {
-    let mut awaits = block
+fn first_await_after(block: &SyntaxNode, after: ra_ap_syntax::TextSize) -> Option<SyntaxNode> {
+    block
         .descendants()
-        .filter(|node| node.kind() == SyntaxKind::AWAIT_EXPR && node.text_range().start() > after)
-        .collect::<Vec<_>>();
-    awaits.sort_by_key(|node| line_for_range(source, node.text_range()));
-    awaits.into_iter().next()
+        .find(|node| node.kind() == SyntaxKind::AWAIT_EXPR && node.text_range().start() > after)
 }
 
 fn has_drop_before(
@@ -1034,15 +991,6 @@ fn is_ident(value: &str) -> bool {
     };
     (first.is_ascii_alphabetic() || first == '_')
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-}
-
-fn line_for_range(source: &str, range: TextRange) -> usize {
-    let start = u32::from(range.start()) as usize;
-    source[..start.min(source.len())]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1
 }
 
 fn disambiguate(counts: &mut HashMap<String, usize>, base: String) -> String {

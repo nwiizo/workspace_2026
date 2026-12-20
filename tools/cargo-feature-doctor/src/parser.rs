@@ -2,6 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use design_gate_core::line_for_range;
 use ra_ap_syntax::ast::{self, AstNode, HasAttrs, HasName, HasVisibility, VisibilityKind};
 use ra_ap_syntax::{Edition, SourceFile, SyntaxKind, TextRange};
 
@@ -662,15 +663,6 @@ fn collect_guard_pair_features(expr: &CfgExpr, out: &mut BTreeSet<String>) {
             }
         }
     }
-}
-
-fn line_for_range(source: &str, range: TextRange) -> usize {
-    let offset = u32::from(range.start()) as usize;
-    source[..offset.min(source.len())]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1
 }
 
 pub(crate) fn relative_path(root: &Path, path: &Path) -> String {

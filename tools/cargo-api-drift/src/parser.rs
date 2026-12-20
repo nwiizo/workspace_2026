@@ -2,13 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use design_gate_core::{RustFileWalkerOptions, relative_path_string, rust_files};
+use design_gate_core::{RustFileWalkerOptions, line_for_range, relative_path_string, rust_files};
 use ra_ap_syntax::ast::{
     self, AstNode, HasAttrs, HasGenericParams, HasName, HasTypeBounds, HasVisibility,
 };
-use ra_ap_syntax::{
-    Edition, NodeOrToken, SourceFile, SyntaxKind, SyntaxNode, SyntaxToken, TextRange,
-};
+use ra_ap_syntax::{Edition, NodeOrToken, SourceFile, SyntaxKind, SyntaxNode, SyntaxToken};
 use rayon::prelude::*;
 use serde::Serialize;
 
@@ -994,15 +992,6 @@ fn join_path(prefix: &str, tail: &str) -> String {
     } else {
         format!("{prefix}::{tail}")
     }
-}
-
-fn line_for_range(source: &str, range: TextRange) -> usize {
-    let start = u32::from(range.start()) as usize;
-    source[..start.min(source.len())]
-        .bytes()
-        .filter(|byte| *byte == b'\n')
-        .count()
-        + 1
 }
 
 #[cfg(test)]
