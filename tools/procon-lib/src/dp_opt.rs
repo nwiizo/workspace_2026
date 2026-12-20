@@ -14,8 +14,8 @@
 ///
 /// let mut cht = ConvexHullTrickMin::new();
 /// cht.add_line(2, 1);   // y = 2x + 1
-/// cht.add_line(-1, 5);  // y = -x + 5
 /// cht.add_line(1, 0);   // y = x
+/// cht.add_line(-1, 5);  // y = -x + 5
 ///
 /// assert_eq!(cht.query(0), 0);   // min at x=0: y=x gives 0
 /// assert_eq!(cht.query(3), 2);   // min at x=3: y=-x+5 gives 2
@@ -59,7 +59,7 @@ impl ConvexHullTrickMin {
 
     /// Query minimum y at x
     ///
-    /// Queries must be made in increasing order of x for O(1) amortized.
+    /// Binary search takes O(log N) for any query order.
     pub fn query(&self, x: i64) -> i64 {
         if self.lines.is_empty() {
             return i64::MAX;
@@ -114,7 +114,9 @@ impl ConvexHullTrickMin {
 /// assert_eq!(tree.query(3), 2);
 /// ```
 pub struct LiChaoTree {
-    nodes: Vec<Option<(i64, i64)>>,
+    line: Option<(i64, i64)>,
+    left: Option<Box<Self>>,
+    right: Option<Box<Self>>,
     lo: i64,
     hi: i64,
 }
@@ -122,9 +124,10 @@ pub struct LiChaoTree {
 impl LiChaoTree {
     /// Create a new Li Chao Tree for x in [lo, hi]
     pub fn new(lo: i64, hi: i64) -> Self {
-        let size = 1 << 20; // Enough for most cases
         Self {
-            nodes: vec![None; size],
+            line: None,
+            left: None,
+            right: None,
             lo,
             hi,
         }
@@ -134,99 +137,74 @@ impl LiChaoTree {
         line.0 * x + line.1
     }
 
-    /// Add line y = ax + b
-    pub fn add_line(&mut self, a: i64, b: i64) {
-        self.add_line_inner(0, self.lo, self.hi, (a, b));
+    fn midpoint(&self) -> i64 {
+        // Round down even on negative intervals, so the left child always shrinks.
+        ((i128::from(self.lo) + i128::from(self.hi)) >> 1) as i64
     }
 
-    fn add_line_inner(&mut self, idx: usize, l: i64, r: i64, mut line: (i64, i64)) {
-        if idx >= self.nodes.len() {
+    fn left(&mut self) -> &mut Self {
+        let mid = self.midpoint();
+        self.left
+            .get_or_insert_with(|| Box::new(Self::new(self.lo, mid)))
+    }
+
+    fn right(&mut self) -> &mut Self {
+        let mid = self.midpoint();
+        self.right
+            .get_or_insert_with(|| Box::new(Self::new(mid + 1, self.hi)))
+    }
+
+    /// Add line y = ax + b
+    pub fn add_line(&mut self, a: i64, b: i64) {
+        let mut line = (a, b);
+        let mid = self.midpoint();
+        let Some(current) = self.line.as_mut() else {
+            self.line = Some(line);
             return;
-        }
-
-        let mid = l + (r - l) / 2;
-
-        let better_at_mid = match self.nodes[idx] {
-            None => true,
-            Some(cur) => Self::eval(line, mid) < Self::eval(cur, mid),
         };
 
-        if better_at_mid {
-            std::mem::swap(&mut self.nodes[idx], &mut Some(line));
-            line = self.nodes[idx].unwrap_or(line);
+        if Self::eval(line, mid) < Self::eval(*current, mid) {
+            std::mem::swap(current, &mut line);
         }
-
-        if l == r {
+        if self.lo >= self.hi {
             return;
         }
-
-        let cur = match self.nodes[idx] {
-            None => return,
-            Some(cur) => cur,
-        };
-
-        if Self::eval(line, l) < Self::eval(cur, l) {
-            self.add_line_inner(2 * idx + 1, l, mid, line);
-        } else if Self::eval(line, r) < Self::eval(cur, r) {
-            self.add_line_inner(2 * idx + 2, mid + 1, r, line);
+        if Self::eval(line, self.lo) < Self::eval(*current, self.lo) {
+            self.left().add_line(line.0, line.1);
+        } else if Self::eval(line, self.hi) < Self::eval(*current, self.hi) {
+            self.right().add_line(line.0, line.1);
         }
     }
 
     /// Query minimum y at x
     pub fn query(&self, x: i64) -> i64 {
-        self.query_inner(0, self.lo, self.hi, x)
-    }
-
-    fn query_inner(&self, idx: usize, l: i64, r: i64, x: i64) -> i64 {
-        if idx >= self.nodes.len() {
-            return i64::MAX;
-        }
-
-        let result = match self.nodes[idx] {
-            None => i64::MAX,
-            Some(line) => Self::eval(line, x),
-        };
-
-        if l == r {
-            return result;
-        }
-
-        let mid = l + (r - l) / 2;
-        let child_result = if x <= mid {
-            self.query_inner(2 * idx + 1, l, mid, x)
+        let result = self.line.map_or(i64::MAX, |line| Self::eval(line, x));
+        let child = if x <= self.midpoint() {
+            &self.left
         } else {
-            self.query_inner(2 * idx + 2, mid + 1, r, x)
+            &self.right
         };
-
-        result.min(child_result)
+        child
+            .as_ref()
+            .map_or(result, |node| result.min(node.query(x)))
     }
 
     /// Add segment line (only valid for x in [xl, xr])
     pub fn add_segment(&mut self, a: i64, b: i64, xl: i64, xr: i64) {
-        self.add_segment_inner(0, self.lo, self.hi, (a, b), xl, xr);
-    }
-
-    fn add_segment_inner(
-        &mut self,
-        idx: usize,
-        l: i64,
-        r: i64,
-        line: (i64, i64),
-        xl: i64,
-        xr: i64,
-    ) {
-        if idx >= self.nodes.len() || r < xl || xr < l {
+        if xl > xr || self.hi < xl || xr < self.lo {
             return;
         }
-
-        if xl <= l && r <= xr {
-            self.add_line_inner(idx, l, r, line);
+        if xl <= self.lo && self.hi <= xr {
+            self.add_line(a, b);
             return;
         }
-
-        let mid = l + (r - l) / 2;
-        self.add_segment_inner(2 * idx + 1, l, mid, line, xl, xr);
-        self.add_segment_inner(2 * idx + 2, mid + 1, r, line, xl, xr);
+        let mid = self.midpoint();
+        if xl <= mid {
+            self.left().add_segment(a, b, xl, xr);
+        }
+        if xr > mid {
+            self.right().add_segment(a, b, xl, xr);
+        }
     }
 }
 
@@ -245,7 +223,7 @@ impl LiChaoTree {
 /// for i in 0..a.len() {
 ///     mq.push(a[i], i);
 ///     if i >= k - 1 {
-///         mq.pop_old(i - k + 1);
+///         mq.pop_old(i + 1 - k);
 ///         result.push(mq.get_min());
 ///     }
 /// }
@@ -264,7 +242,7 @@ impl MonotoneQueue {
 
     /// Push value with index
     pub fn push(&mut self, val: i64, idx: usize) {
-        while !self.deque.is_empty() && self.deque.back().unwrap().0 >= val {
+        while self.deque.back().is_some_and(|&(v, _)| v >= val) {
             self.deque.pop_back();
         }
         self.deque.push_back((val, idx));
@@ -272,7 +250,7 @@ impl MonotoneQueue {
 
     /// Remove elements with index < min_idx
     pub fn pop_old(&mut self, min_idx: usize) {
-        while !self.deque.is_empty() && self.deque.front().unwrap().1 < min_idx {
+        while self.deque.front().is_some_and(|&(_, i)| i < min_idx) {
             self.deque.pop_front();
         }
     }
@@ -299,32 +277,32 @@ impl MonotoneQueue {
 /// assert_eq!(result, vec![-1, -3, -3, -3, 3, 3]);
 /// ```
 pub fn sliding_window_min(a: &[i64], k: usize) -> Vec<i64> {
-    let n = a.len();
-    if k > n {
-        return vec![];
-    }
-
-    let mut mq = MonotoneQueue::new();
-    let mut result = Vec::with_capacity(n - k + 1);
-
-    for i in 0..n {
-        mq.push(a[i], i);
-        if i >= k - 1 {
-            mq.pop_old(i + 1 - k);
-            result.push(mq.get_min());
-        }
-    }
-
-    result
+    sliding_extreme(a, k, std::convert::identity)
 }
 
 /// Sliding window maximum for array
 pub fn sliding_window_max(a: &[i64], k: usize) -> Vec<i64> {
-    let negated: Vec<i64> = a.iter().map(|&x| -x).collect();
-    sliding_window_min(&negated, k)
-        .into_iter()
-        .map(|x| -x)
-        .collect()
+    // Complement reverses the order and is its own inverse, even for i64::MIN.
+    sliding_extreme(a, k, |x| !x)
+}
+
+fn sliding_extreme(a: &[i64], k: usize, transform: fn(i64) -> i64) -> Vec<i64> {
+    if k == 0 || k > a.len() {
+        return vec![];
+    }
+
+    let mut mq = MonotoneQueue::new();
+    let mut result = Vec::with_capacity(a.len() - k + 1);
+
+    for (i, &value) in a.iter().enumerate() {
+        mq.push(transform(value), i);
+        if i + 1 >= k {
+            mq.pop_old(i + 1 - k);
+            result.push(transform(mq.get_min()));
+        }
+    }
+
+    result
 }
 
 #[cfg(test)]
@@ -352,21 +330,67 @@ mod tests {
 
         assert_eq!(tree.query(0), 0);
         assert_eq!(tree.query(3), 2);
-        assert_eq!(tree.query(-5), -5);
+        assert_eq!(tree.query(-5), -9); // y = 2x + 1
+    }
+
+    #[test]
+    fn displaced_line_remains_available_away_from_the_midpoint() {
+        let mut tree = LiChaoTree::new(-10, 10);
+        tree.add_line(2, 1);
+        tree.add_line(1, 0);
+        assert_eq!(tree.query(-5), -9);
+    }
+
+    #[test]
+    fn single_point_segment_works_on_a_wide_domain() {
+        let mut tree = LiChaoTree::new(-1_000_000_000, 1_000_000_000);
+        tree.add_segment(0, 7, 123, 123);
+        assert_eq!(tree.query(123), 7);
+        assert_eq!(tree.query(124), i64::MAX);
+    }
+
+    #[test]
+    fn overlapping_segments_match_a_direct_scan() {
+        let mut tree = LiChaoTree::new(-8, 7);
+        let segments = [
+            (3, 2, -10, 1),
+            (-2, 4, -3, 5),
+            (0, -5, -4, 0),
+            (1, -8, 5, 5),
+        ];
+        for (i, &(a, b, l, r)) in segments.iter().enumerate() {
+            tree.add_segment(a, b, l, r);
+            for x in -8..=7 {
+                let expected = segments[..=i]
+                    .iter()
+                    .filter(|&&(_, _, l, r)| (l..=r).contains(&x))
+                    .map(|&(a, b, _, _)| a * x + b)
+                    .min()
+                    .unwrap_or(i64::MAX);
+                assert_eq!(tree.query(x), expected, "segment {i}, x = {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn window_extremes_handle_zero_size_and_minimum_integer() {
+        assert!(sliding_window_min(&[1], 0).is_empty());
+        assert!(sliding_window_max(&[1], 0).is_empty());
+        assert_eq!(sliding_window_max(&[i64::MIN, 1], 1), [i64::MIN, 1]);
     }
 
     #[test]
     fn test_monotone_queue() {
-        let a = vec![1, 3, -1, -3, 5, 3, 6, 7];
+        let a = [1, 3, -1, -3, 5, 3, 6, 7];
         let k = 3;
 
         let mut mq = MonotoneQueue::new();
         let mut result = Vec::new();
 
-        for i in 0..a.len() {
-            mq.push(a[i], i);
-            if i >= k - 1 {
-                mq.pop_old(i - k + 1);
+        for (i, &value) in a.iter().enumerate() {
+            mq.push(value, i);
+            if i + 1 >= k {
+                mq.pop_old(i + 1 - k);
                 result.push(mq.get_min());
             }
         }
