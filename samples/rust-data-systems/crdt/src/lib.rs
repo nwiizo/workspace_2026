@@ -267,7 +267,9 @@ impl DeltaGCounter {
         self.state.increment_by(node_id, amount);
         // delta側にも反映: 自スロットの「現在値」を delta に複製する
         let current = self.state.counters.get(node_id).copied().unwrap_or(0);
-        self.pending_delta.counters.insert(node_id.to_string(), current);
+        self.pending_delta
+            .counters
+            .insert(node_id.to_string(), current);
     }
 
     pub fn value(&self) -> u64 {

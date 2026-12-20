@@ -313,12 +313,17 @@ pub enum CasError {
 
 impl CasStorage {
     pub fn new() -> Self {
-        Self { data: HashMap::new() }
+        Self {
+            data: HashMap::new(),
+        }
     }
 
     pub fn create_if_absent(&mut self, key: &str, value: &str) -> Result<u64, CasError> {
         if self.data.contains_key(key) {
-            return Err(CasError::VersionMismatch { expected: 0, actual: self.data[key].1 });
+            return Err(CasError::VersionMismatch {
+                expected: 0,
+                actual: self.data[key].1,
+            });
         }
         self.data.insert(key.to_string(), (value.to_string(), 1));
         Ok(1)
@@ -344,7 +349,8 @@ impl CasStorage {
             });
         }
         let next = current + 1;
-        self.data.insert(key.to_string(), (new_value.to_string(), next));
+        self.data
+            .insert(key.to_string(), (new_value.to_string(), next));
         Ok(next)
     }
 }
@@ -558,7 +564,13 @@ mod tests {
         s.cas_update("k", "v-from-A", ver_seen_by_a).unwrap();
         // B の更新は古い version で落ちる
         let err = s.cas_update("k", "v-from-B", ver_seen_by_b).unwrap_err();
-        assert!(matches!(err, CasError::VersionMismatch { expected: 1, actual: 2 }));
+        assert!(matches!(
+            err,
+            CasError::VersionMismatch {
+                expected: 1,
+                actual: 2
+            }
+        ));
         assert_eq!(s.read("k").unwrap().0, "v-from-A");
     }
 

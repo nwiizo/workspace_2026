@@ -313,8 +313,12 @@ impl OutboxService {
         }
 
         if state.balance < amount {
-            let r = OutboxResult::InsufficientFunds { balance: state.balance };
-            state.idempotency_store.insert(idempotency_key.to_string(), r.clone());
+            let r = OutboxResult::InsufficientFunds {
+                balance: state.balance,
+            };
+            state
+                .idempotency_store
+                .insert(idempotency_key.to_string(), r.clone());
             return r;
         }
 
@@ -331,14 +335,21 @@ impl OutboxService {
             balance: state.balance,
             outbox_id,
         };
-        state.idempotency_store.insert(idempotency_key.to_string(), result.clone());
+        state
+            .idempotency_store
+            .insert(idempotency_key.to_string(), result.clone());
         result
     }
 
     /// outbox publisher: 未発行のentryを返し、IDのリストでackする。
     pub fn drain_unpublished(&self) -> Vec<OutboxEntry> {
         let state = self.state.lock().expect("lock poisoned");
-        state.outbox.iter().filter(|e| !e.published).cloned().collect()
+        state
+            .outbox
+            .iter()
+            .filter(|e| !e.published)
+            .cloned()
+            .collect()
     }
 
     pub fn mark_published(&self, ids: &[u64]) {

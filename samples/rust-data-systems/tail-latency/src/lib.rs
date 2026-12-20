@@ -37,11 +37,7 @@ pub fn tied_request_latency(primary: f64, backup: f64, _cancel_signal_ms: f64) -
 /// 適応型ヘッジ: 直近 window 件のサンプルから動的に p95 を推定し、
 /// それをヘッジ遅延として使う。負荷の変化に追随する Hedge のバリアント。
 /// 戻り値は (実効レイテンシ, 推定 hedge_delay)。
-pub fn adaptive_hedge_one_request(
-    primary: f64,
-    backup: f64,
-    recent_samples: &[f64],
-) -> (f64, f64) {
+pub fn adaptive_hedge_one_request(primary: f64, backup: f64, recent_samples: &[f64]) -> (f64, f64) {
     if recent_samples.is_empty() {
         return (primary.min(backup), 0.0);
     }
@@ -262,7 +258,10 @@ mod tests {
         let samples: Vec<f64> = (1..=100).map(|x| x as f64).collect();
         let (effective, hedge_delay) = adaptive_hedge_one_request(200.0, 5.0, &samples);
         // primary=200 (遅い), backup=5。hedge_delay ≈ 95 → 95+5=100 vs 200 → 100
-        assert!((hedge_delay - 95.05).abs() < 1.0, "hedge_delay was {hedge_delay}");
+        assert!(
+            (hedge_delay - 95.05).abs() < 1.0,
+            "hedge_delay was {hedge_delay}"
+        );
         assert!((effective - (hedge_delay + 5.0)).abs() < 1e-6);
     }
 

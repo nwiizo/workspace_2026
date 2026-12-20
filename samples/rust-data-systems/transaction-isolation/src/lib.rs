@@ -535,8 +535,12 @@ mod tests {
         let tx_bob = store.begin();
 
         for tx in [tx_alice, tx_bob] {
-            store.read(tx, "alice_oncall", IsolationLevel::SnapshotIsolation).unwrap();
-            store.read(tx, "bob_oncall", IsolationLevel::SnapshotIsolation).unwrap();
+            store
+                .read(tx, "alice_oncall", IsolationLevel::SnapshotIsolation)
+                .unwrap();
+            store
+                .read(tx, "bob_oncall", IsolationLevel::SnapshotIsolation)
+                .unwrap();
         }
         store.write(tx_alice, "alice_oncall", "false").unwrap();
         store.write(tx_bob, "bob_oncall", "false").unwrap();
@@ -559,8 +563,12 @@ mod tests {
         let tx_writer = store.begin();
 
         // Readerはx, yを読むだけ。Writerはxを書く。
-        store.read(tx_reader, "x", IsolationLevel::SnapshotIsolation).unwrap();
-        store.read(tx_reader, "y", IsolationLevel::SnapshotIsolation).unwrap();
+        store
+            .read(tx_reader, "x", IsolationLevel::SnapshotIsolation)
+            .unwrap();
+        store
+            .read(tx_reader, "y", IsolationLevel::SnapshotIsolation)
+            .unwrap();
         store.write(tx_writer, "x", "2").unwrap();
         assert!(store.commit(tx_writer).is_ok());
 
@@ -578,7 +586,10 @@ mod tests {
             s2.commit(w).unwrap();
             s2.commit_ssi(r)
         };
-        assert!(simple.is_err(), "naive SSI aborts read-only (false positive)");
+        assert!(
+            simple.is_err(),
+            "naive SSI aborts read-only (false positive)"
+        );
 
         // Cahill版はReader.writesが空なのでin_conflict=false → 通る
         let cahill = store.commit_ssi_cahill(tx_reader);

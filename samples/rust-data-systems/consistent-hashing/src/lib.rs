@@ -522,7 +522,7 @@ mod tests {
 
     #[test]
     fn memento_hash_basic() {
-        let mut m = MementoHash::new(10);
+        let m = MementoHash::new(10);
         assert_eq!(m.working_set_size(), 10);
 
         // 任意のキーが常に範囲内のバケットへ写る

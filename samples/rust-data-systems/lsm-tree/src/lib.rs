@@ -618,7 +618,10 @@ mod tests {
         // 全データが読める
         for batch in 0..4 {
             for i in 0..3 {
-                assert_eq!(lsm.get(&format!("k{batch}{i}")).unwrap(), Some("v".to_string()));
+                assert_eq!(
+                    lsm.get(&format!("k{batch}{i}")).unwrap(),
+                    Some("v".to_string())
+                );
             }
         }
     }

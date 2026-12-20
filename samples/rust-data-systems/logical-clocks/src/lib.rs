@@ -508,7 +508,10 @@ mod tests {
     #[test]
     fn hlc_bounded_offset_accepts_within_skew() {
         let mut a = HLC::new("A", 1000);
-        let ts = HLCTimestamp { physical: 1500, logical: 0 };
+        let ts = HLCTimestamp {
+            physical: 1500,
+            logical: 0,
+        };
         // wall_clock=1000, msg=1500, max_offset=600 → 差500 ≤ 600 で許容
         let result = a.receive_bounded(1000, ts, 600);
         assert!(result.is_ok());
@@ -517,7 +520,10 @@ mod tests {
     #[test]
     fn hlc_bounded_offset_rejects_excess_skew() {
         let mut a = HLC::new("A", 1000);
-        let ts = HLCTimestamp { physical: 5000, logical: 0 };
+        let ts = HLCTimestamp {
+            physical: 5000,
+            logical: 0,
+        };
         // wall_clock=1000, msg=5000, 差4000ms → max_offset=500 を超える
         let result = a.receive_bounded(1000, ts, 500);
         assert!(result.is_err());
