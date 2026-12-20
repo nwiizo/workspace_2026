@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use axum::Router;
-use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
+use axum::{Json, Router};
 use bytes::Bytes;
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::signal;
 
@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::persistence::Snapshot;
 use crate::protocol::{awsjson, cbor, query};
 use crate::registry::Registry;
-use crate::service::ServiceContext;
+use crate::service::{DynService, ServiceContext};
 use crate::services;
 
 pub type SharedState = (Arc<Registry>, ServiceContext);
@@ -52,14 +52,23 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .await?;
 
     // Persist on graceful shutdown so a restart picks up where we left off.
-    if ctx.snapshot.is_some() {
-        for svc in registry.all() {
-            if let Err(err) = svc.snapshot(&ctx) {
-                tracing::warn!(service = svc.name(), error = %err.message, "snapshot failed");
-            }
+    let _ = save_snapshots(&registry.all(), &ctx);
+    Ok(())
+}
+
+fn save_snapshots(services: &[DynService], ctx: &ServiceContext) -> Vec<&'static str> {
+    let mut failed = Vec::new();
+    if ctx.snapshot.is_none() {
+        return failed;
+    }
+    for svc in services {
+        if let Err(err) = svc.snapshot(ctx) {
+            tracing::warn!(service = svc.name(), error = %err.message, "snapshot failed");
+            failed.push(svc.name());
         }
     }
-    Ok(())
+    failed.sort_unstable();
+    failed
 }
 
 pub fn build_router(registry: Arc<Registry>, ctx: ServiceContext) -> Router {
@@ -115,55 +124,37 @@ async fn unified_dispatcher(
     }
 }
 
-async fn info() -> Response {
-    let body = serde_json::json!({
+async fn info() -> Json<Value> {
+    Json(json!({
         "name": "kuroko",
         "version": env!("CARGO_PKG_VERSION"),
         "description": env!("CARGO_PKG_DESCRIPTION"),
-    });
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(&body).unwrap()))
-        .unwrap()
+    }))
 }
 
-async fn reset_all(State((registry, ctx)): State<SharedState>) -> Response {
+async fn reset_all(State((registry, ctx)): State<SharedState>) -> (StatusCode, Json<Value>) {
     let services = registry.all();
     for svc in &services {
         svc.reset();
     }
-    // If persistence is enabled, write empty snapshots so a restart matches.
-    if ctx.snapshot.is_some() {
-        for svc in &services {
-            let _ = svc.snapshot(&ctx);
-        }
+    let failed = save_snapshots(&services, &ctx);
+    if failed.is_empty() {
+        (StatusCode::OK, Json(json!({ "reset": services.len() })))
+    } else {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "reset": services.len(), "failed_snapshots": failed })),
+        )
     }
-    let body = serde_json::json!({ "reset": services.len() });
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(&body).unwrap()))
-        .unwrap()
 }
 
-async fn health() -> Response {
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(r#"{"status":"ok"}"#))
-        .unwrap()
+async fn health() -> Json<Value> {
+    Json(json!({ "status": "ok" }))
 }
 
-async fn list_services(State((registry, _)): State<SharedState>) -> Response {
+async fn list_services(State((registry, _)): State<SharedState>) -> Json<Value> {
     let names = registry.names();
-    let body = serde_json::to_vec(&serde_json::json!({ "services": names, "count": names.len() }))
-        .unwrap();
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(body))
-        .unwrap()
+    Json(json!({ "services": names, "count": names.len() }))
 }
 
 async fn shutdown_signal() {

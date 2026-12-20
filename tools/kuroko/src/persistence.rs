@@ -80,28 +80,17 @@ impl Snapshot {
         })?;
 
         let final_path = self.path_for(name);
-        let tmp_path = final_path.with_extension("json.tmp");
-
-        {
-            let mut file = fs::File::create(&tmp_path).map_err(|e| PersistError::Io {
-                path: tmp_path.clone(),
-                source: e,
-            })?;
-            let bytes = serde_json::to_vec(value)?;
-            file.write_all(&bytes).map_err(|e| PersistError::Io {
-                path: tmp_path.clone(),
-                source: e,
-            })?;
-            file.sync_all().map_err(|e| PersistError::Io {
-                path: tmp_path.clone(),
-                source: e,
-            })?;
-        }
-
-        fs::rename(&tmp_path, &final_path).map_err(|e| PersistError::Io {
-            path: final_path,
-            source: e,
-        })?;
+        let io_error = |source| PersistError::Io {
+            path: final_path.clone(),
+            source,
+        };
+        let bytes = serde_json::to_vec(value)?;
+        // Each writer owns its temporary file, including cleanup on failure.
+        let mut file = tempfile::NamedTempFile::new_in(&self.base).map_err(io_error)?;
+        file.write_all(&bytes).map_err(io_error)?;
+        file.as_file().sync_all().map_err(io_error)?;
+        file.persist(&final_path)
+            .map_err(|err| io_error(err.error))?;
         Ok(())
     }
 
@@ -130,6 +119,43 @@ mod tests {
         snap.save("svc", &state).unwrap();
         let loaded: State = snap.load("svc").unwrap().unwrap();
         assert_eq!(state, loaded);
+    }
+
+    #[test]
+    fn failed_serialization_leaves_only_the_previous_snapshot() {
+        let dir = tempfile::tempdir().expect("data directory");
+        let snap = Snapshot::new(dir.path());
+        snap.save("svc", &42).expect("initial snapshot");
+
+        let invalid = std::collections::BTreeMap::from([((1, 2), 3)]);
+        assert!(matches!(
+            snap.save("svc", &invalid),
+            Err(PersistError::Json(_))
+        ));
+        assert_eq!(snap.load::<i32>("svc").expect("read snapshot"), Some(42));
+        assert_eq!(fs::read_dir(dir.path()).expect("list snapshots").count(), 1);
+    }
+
+    #[test]
+    fn concurrent_writes_publish_a_complete_snapshot() {
+        let dir = tempfile::tempdir().expect("data directory");
+        let snap = Snapshot::new(dir.path());
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for value in [1, 2] {
+                let (snap, start) = (&snap, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    snap.save("svc", &vec![value; 4096]).expect("save snapshot");
+                });
+            }
+        });
+        let data = snap
+            .load::<Vec<i32>>("svc")
+            .expect("read snapshot")
+            .expect("published");
+        assert!(data == vec![1; 4096] || data == vec![2; 4096]);
+        assert_eq!(fs::read_dir(dir.path()).expect("list snapshots").count(), 1);
     }
 
     #[test]

@@ -97,6 +97,11 @@ reference docs (URLs inlined at the top of each `tests/e2e_*.rs` file).
 | `GET /_kuroko/services` | List of registered services |
 | `POST /_kuroko/reset` | Drop in-memory state for every service (test isolation) |
 
+With persistence enabled, reset clears memory first and then saves each service.
+If a save fails, the endpoint returns HTTP 500 with the reset count and a
+`failed_snapshots` array of service names. A restart can restore older data for
+those services. Fix the storage problem and retry the reset before restarting.
+
 ## Environment
 
 | Variable | Default | Notes |

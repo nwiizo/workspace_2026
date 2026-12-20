@@ -203,6 +203,37 @@ async fn e2e_admin_reset_clears_all_state() {
 }
 
 #[tokio::test]
+async fn reset_reports_snapshot_failure_and_still_saves_other_services() {
+    let dir = tempfile::tempdir().expect("data directory");
+    let srv = common::spawn_with_data_dir(dir.path().to_owned()).await;
+    let client = reqwest::Client::new();
+    let url = format!("{}/_kuroko/reset", srv.endpoint);
+    let s3_path = dir.path().join("s3.json");
+    // A directory at the destination makes the final rename fail even as root.
+    std::fs::create_dir(&s3_path).expect("block S3 snapshot");
+
+    let response = client.post(&url).send().await.expect("reset request");
+    assert_eq!(
+        response.status(),
+        reqwest::StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let body: serde_json::Value = response.json().await.expect("reset report");
+    let count = srv.registry.names().len();
+    assert_eq!(
+        body,
+        serde_json::json!({"reset": count, "failed_snapshots": ["s3"]})
+    );
+    assert!(dir.path().join("sqs.json").is_file());
+
+    std::fs::remove_dir(&s3_path).expect("unblock S3 snapshot");
+    let retry = client.post(&url).send().await.expect("retry reset");
+    assert_eq!(retry.status(), reqwest::StatusCode::OK);
+    let body: serde_json::Value = retry.json().await.expect("retry report");
+    assert_eq!(body, serde_json::json!({"reset": count}));
+    assert!(s3_path.is_file());
+}
+
+#[tokio::test]
 async fn e2e_admin_health_endpoint() {
     let srv = common::spawn().await;
     let client = reqwest::Client::new();
