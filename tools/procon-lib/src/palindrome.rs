@@ -30,38 +30,31 @@ pub fn manacher(s: &[u8]) -> Vec<usize> {
         return vec![];
     }
 
-    // Transform: "abc" -> "^#a#b#c#$"
-    let mut t = Vec::with_capacity(2 * n + 3);
-    t.push(b'^');
-    for &c in s {
-        t.push(b'#');
-        t.push(c);
-    }
-    t.push(b'#');
-    t.push(b'$');
-
-    let m = t.len();
-    let mut p = vec![0usize; m];
-    let mut c = 0;
-    let mut r = 0;
-
-    for i in 1..m - 1 {
-        if i < r {
-            p[i] = (r - i).min(p[2 * c - i]);
+    // Even positions are gaps, so every byte (including '^', '#' and '$') is data.
+    let mut radius = vec![0; 2 * n + 1];
+    let (mut center, mut right) = (0, 0);
+    for i in 0..radius.len() {
+        let mut span = 0;
+        if i < right {
+            span = (right - i).min(radius[2 * center - i]);
         }
-
-        while t[i + p[i] + 1] == t[i - p[i] - 1] {
-            p[i] += 1;
+        while span < i && i + span + 1 < radius.len() {
+            let left = i - span - 1;
+            if left % 2 == 1 && s[left / 2] != s[(i + span).div_ceil(2)] {
+                break;
+            }
+            span += 1;
         }
-
-        if i + p[i] > r {
-            c = i;
-            r = i + p[i];
+        radius[i] = span;
+        if i + span > right {
+            center = i;
+            right = i + span;
         }
     }
-
-    // Extract results (skip sentinel characters)
-    p[2..m - 2].to_vec()
+    for span in &mut radius {
+        *span /= 2;
+    }
+    radius
 }
 
 /// Get longest palindromic substring
@@ -79,28 +72,14 @@ pub fn manacher(s: &[u8]) -> Vec<usize> {
 /// assert_eq!(len, 3);
 /// ```
 pub fn longest_palindrome(s: &[u8]) -> (usize, usize) {
-    if s.is_empty() {
-        return (0, 0);
-    }
-
-    let radius = manacher(s);
-    let mut max_len = 0;
-    let mut max_center = 0;
-
-    for (i, &r) in radius.iter().enumerate() {
-        if r > max_len {
-            max_len = r;
-            max_center = i;
+    let mut longest = (0, 0);
+    for (center, odd, radius) in centers(s) {
+        let len = 2 * radius + usize::from(odd);
+        if len > longest.1 {
+            longest = (center - radius, len);
         }
     }
-
-    // Convert back to original string indices
-    // max_center in radius array corresponds to position in "^#a#b#c#$"
-    // Center position in original = (max_center - 1) / 2
-    // For odd palindrome: center is at s[(max_center - 1) / 2]
-    // For even palindrome: center is between s[start] and s[start+1]
-    let start = (max_center - max_len) / 2;
-    (start, max_len)
+    longest
 }
 
 /// Check if entire string is palindrome
@@ -133,8 +112,7 @@ pub fn is_palindrome(s: &[u8]) -> bool {
 /// assert_eq!(count_palindromes(b"abc"), 3);  // a, b, c
 /// ```
 pub fn count_palindromes(s: &[u8]) -> usize {
-    let radius = manacher(s);
-    radius.iter().map(|&r| (r + 1) / 2).sum()
+    s.len() + manacher(s).iter().sum::<usize>()
 }
 
 /// Get all palindrome centers with their radii
@@ -145,18 +123,17 @@ pub fn count_palindromes(s: &[u8]) -> usize {
 /// - is_odd: true if palindrome has odd length
 /// - radius: number of characters on each side
 pub fn palindrome_centers(s: &[u8]) -> Vec<(usize, bool, usize)> {
-    let radius = manacher(s);
-    let mut result = Vec::new();
+    centers(s).collect()
+}
 
-    for (i, &r) in radius.iter().enumerate() {
-        if r > 0 || i % 2 == 1 {
-            let is_odd = i % 2 == 1;
-            let center = i / 2;
-            result.push((center, is_odd, r));
-        }
-    }
-
-    result
+fn centers(s: &[u8]) -> impl Iterator<Item = (usize, bool, usize)> {
+    manacher(s)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, radius)| {
+            let odd = i % 2 == 1;
+            (odd || radius > 0).then_some((i / 2, odd, radius))
+        })
 }
 
 /// Palindrome factorization
@@ -181,20 +158,14 @@ pub fn min_palindrome_cuts(s: &[u8]) -> usize {
 
     let radius = manacher(s);
 
-    // is_palindrome[i][j] = true if s[i..=j] is palindrome
-    let is_pal = |i: usize, j: usize| -> bool {
-        let center = i + j;
-        let len = j - i + 1;
-        radius[center] >= len / 2
-    };
-
     let mut dp = vec![n; n + 1];
     dp[0] = 0;
 
-    for i in 0..n {
-        for j in 0..=i {
-            if is_pal(j, i) {
-                dp[i + 1] = dp[i + 1].min(dp[j] + 1);
+    for end in 1..=n {
+        for start in 0..end {
+            // The center of s[start..end] has doubled coordinate start + end.
+            if radius[start + end] >= (end - start) / 2 {
+                dp[end] = dp[end].min(dp[start] + 1);
             }
         }
     }
@@ -205,6 +176,35 @@ pub fn min_palindrome_cuts(s: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_short_byte_strings_match_direct_palindrome_checks() {
+        for n in 0..=7 {
+            for mask in 0..(1 << n) {
+                let s: Vec<_> = (0..n)
+                    .map(|i| if mask & (1 << i) == 0 { b'^' } else { b'$' })
+                    .collect();
+                let mut count = 0;
+                let mut longest = (0, 0);
+                let mut parts = vec![n; n + 1];
+                parts[0] = 0;
+                for start in 0..n {
+                    for end in start + 1..=n {
+                        if is_palindrome(&s[start..end]) {
+                            count += 1;
+                            if end - start > longest.1 {
+                                longest = (start, end - start);
+                            }
+                            parts[end] = parts[end].min(parts[start] + 1);
+                        }
+                    }
+                }
+                assert_eq!(count_palindromes(&s), count, "{s:?}");
+                assert_eq!(longest_palindrome(&s), longest, "{s:?}");
+                assert_eq!(min_palindrome_cuts(&s), parts[n], "{s:?}");
+            }
+        }
+    }
 
     #[test]
     fn test_manacher() {
