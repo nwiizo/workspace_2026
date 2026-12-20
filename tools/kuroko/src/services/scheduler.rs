@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use bytes::Bytes;
@@ -18,6 +18,7 @@ use crate::aws_error::AwsError;
 use crate::service::{
     EMULATED_ACCOUNT_ID, EMULATED_REGION, Service, ServiceContext, persistence_error,
 };
+use crate::services::rest_helpers::{rest_json, typed_error};
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct State_ {
@@ -150,7 +151,7 @@ async fn create_schedule(
     let expr = match req.get("ScheduleExpression").and_then(Value::as_str) {
         Some(e) => e.to_string(),
         None => {
-            return rest_err(
+            return typed_error(
                 StatusCode::BAD_REQUEST,
                 "ValidationException",
                 "ScheduleExpression required",
@@ -160,7 +161,7 @@ async fn create_schedule(
     let mut s = state.write();
     let key = format!("{group_name}/{name}");
     if s.schedules.contains_key(&key) {
-        return rest_err(
+        return typed_error(
             StatusCode::CONFLICT,
             "ConflictException",
             "schedule already exists",
@@ -202,7 +203,7 @@ async fn get_schedule(State(state): State<SchedState>, Path(name): Path<String>)
                 "CreationDate": sc.created.timestamp(),
             }),
         ),
-        None => rest_err(
+        None => typed_error(
             StatusCode::NOT_FOUND,
             "ResourceNotFoundException",
             "schedule not found",
@@ -219,12 +220,9 @@ async fn delete_schedule(State(state): State<SchedState>, Path(name): Path<Strin
         .map(|(k, _)| k.clone());
     if let Some(k) = key {
         s.schedules.remove(&k);
-        Response::builder()
-            .status(StatusCode::OK)
-            .body(Body::from("{}"))
-            .unwrap()
+        Response::new(Body::from("{}"))
     } else {
-        rest_err(
+        typed_error(
             StatusCode::NOT_FOUND,
             "ResourceNotFoundException",
             "schedule not found",
@@ -257,7 +255,7 @@ async fn create_group(
 ) -> Response {
     let mut s = state.write();
     if s.groups.contains_key(&name) {
-        return rest_err(StatusCode::CONFLICT, "ConflictException", "group exists");
+        return typed_error(StatusCode::CONFLICT, "ConflictException", "group exists");
     }
     let arn = group_arn(&name);
     s.groups.insert(
@@ -284,7 +282,7 @@ async fn get_group(State(state): State<SchedState>, Path(name): Path<String>) ->
                 "CreationDate": g.created.timestamp(),
             }),
         ),
-        None => rest_err(
+        None => typed_error(
             StatusCode::NOT_FOUND,
             "ResourceNotFoundException",
             "group not found",
@@ -294,17 +292,14 @@ async fn get_group(State(state): State<SchedState>, Path(name): Path<String>) ->
 
 async fn delete_group(State(state): State<SchedState>, Path(name): Path<String>) -> Response {
     if name == "default" {
-        return rest_err(
+        return typed_error(
             StatusCode::BAD_REQUEST,
             "ValidationException",
             "cannot delete default group",
         );
     }
     state.write().groups.remove(&name);
-    Response::builder()
-        .status(StatusCode::OK)
-        .body(Body::from("{}"))
-        .unwrap()
+    Response::new(Body::from("{}"))
 }
 
 async fn list_groups(State(state): State<SchedState>) -> Response {
@@ -322,25 +317,6 @@ async fn list_groups(State(state): State<SchedState>) -> Response {
         })
         .collect();
     rest_json(StatusCode::OK, &json!({ "ScheduleGroups": groups }))
-}
-
-fn rest_json(status: StatusCode, body: &Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(body).unwrap_or_default()))
-        .unwrap()
-}
-
-fn rest_err(status: StatusCode, code: &str, msg: &str) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", code)
-        .body(Body::from(
-            serde_json::to_vec(&json!({ "Type": code, "message": msg })).unwrap_or_default(),
-        ))
-        .unwrap()
 }
 
 pub fn register(registry: &Arc<crate::registry::Registry>) {

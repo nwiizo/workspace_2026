@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use bytes::Bytes;
@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::aws_error::AwsError;
 use crate::service::{Service, ServiceContext, persistence_error};
+use crate::services::rest_helpers::{rest_json, typed_error};
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct State_ {
@@ -128,10 +129,7 @@ async fn get_identity(State(state): State<SesState>, Path(name): Path<String>) -
 
 async fn delete_identity(State(state): State<SesState>, Path(name): Path<String>) -> Response {
     state.write().identities.remove(&name);
-    Response::builder()
-        .status(StatusCode::OK)
-        .body(Body::from("{}"))
-        .unwrap()
+    Response::new(Body::from("{}"))
 }
 
 async fn send_email(State(state): State<SesState>, _body: Bytes) -> Response {
@@ -143,36 +141,12 @@ async fn send_email(State(state): State<SesState>, _body: Bytes) -> Response {
     )
 }
 
-fn rest_json(status: StatusCode, body: &Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(body).unwrap_or_default()))
-        .unwrap()
-}
-
 fn rest_err(msg: &str) -> Response {
-    Response::builder()
-        .status(StatusCode::BAD_REQUEST)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", "BadRequestException")
-        .body(Body::from(
-            serde_json::to_vec(&json!({ "Type": "BadRequestException", "message": msg }))
-                .unwrap_or_default(),
-        ))
-        .unwrap()
+    typed_error(StatusCode::BAD_REQUEST, "BadRequestException", msg)
 }
 
 fn rest_err_404(msg: &str) -> Response {
-    Response::builder()
-        .status(StatusCode::NOT_FOUND)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", "NotFoundException")
-        .body(Body::from(
-            serde_json::to_vec(&json!({ "Type": "NotFoundException", "message": msg }))
-                .unwrap_or_default(),
-        ))
-        .unwrap()
+    typed_error(StatusCode::NOT_FOUND, "NotFoundException", msg)
 }
 
 pub fn register(registry: &Arc<crate::registry::Registry>) {

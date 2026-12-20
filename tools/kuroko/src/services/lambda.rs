@@ -12,10 +12,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
-use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{StatusCode, header};
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -27,6 +26,7 @@ use crate::aws_error::AwsError;
 use crate::service::{
     EMULATED_ACCOUNT_ID, EMULATED_REGION, Service, ServiceContext, persistence_error,
 };
+use crate::services::rest_helpers::{rest_json, typed_rest_error};
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct State_ {
@@ -128,7 +128,7 @@ async fn create_function(State(state): State<LambdaState>, body: Bytes) -> Respo
     let req: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
-            return rest_error(AwsError::new(
+            return typed_rest_error(AwsError::new(
                 "InvalidRequestContentException",
                 e.to_string(),
             ));
@@ -137,7 +137,7 @@ async fn create_function(State(state): State<LambdaState>, body: Bytes) -> Respo
     let name = match req.get("FunctionName").and_then(Value::as_str) {
         Some(n) => n.to_string(),
         None => {
-            return rest_error(AwsError::new(
+            return typed_rest_error(AwsError::new(
                 "ValidationException",
                 "FunctionName required",
             ));
@@ -145,7 +145,7 @@ async fn create_function(State(state): State<LambdaState>, body: Bytes) -> Respo
     };
     let mut s = state.write();
     if s.functions.contains_key(&name) {
-        return rest_error(
+        return typed_rest_error(
             AwsError::new(
                 "ResourceConflictException",
                 format!("function '{name}' already exists"),
@@ -194,7 +194,7 @@ async fn list_functions(State(state): State<LambdaState>) -> Response {
 async fn get_function(State(state): State<LambdaState>, Path(name): Path<String>) -> Response {
     let s = state.read();
     let Some(f) = s.functions.get(&name) else {
-        return rest_error(not_found(&name));
+        return typed_rest_error(not_found(&name));
     };
     rest_json(
         StatusCode::OK,
@@ -211,12 +211,9 @@ async fn get_function(State(state): State<LambdaState>, Path(name): Path<String>
 async fn delete_function(State(state): State<LambdaState>, Path(name): Path<String>) -> Response {
     let mut s = state.write();
     if s.functions.remove(&name).is_none() {
-        return rest_error(not_found(&name));
+        return typed_rest_error(not_found(&name));
     }
-    Response::builder()
-        .status(StatusCode::NO_CONTENT)
-        .body(Body::empty())
-        .unwrap()
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn update_function_configuration(
@@ -227,7 +224,7 @@ async fn update_function_configuration(
     let req: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(e) => {
-            return rest_error(AwsError::new(
+            return typed_rest_error(AwsError::new(
                 "InvalidRequestContentException",
                 e.to_string(),
             ));
@@ -235,7 +232,7 @@ async fn update_function_configuration(
     };
     let mut s = state.write();
     let Some(f) = s.functions.get_mut(&name) else {
-        return rest_error(not_found(&name));
+        return typed_rest_error(not_found(&name));
     };
     if let Some(r) = req.get("Runtime").and_then(Value::as_str) {
         f.runtime = r.to_string();
@@ -276,17 +273,19 @@ async fn invoke(
 ) -> Response {
     let s = state.read();
     if !s.functions.contains_key(&name) {
-        return rest_error(not_found(&name));
+        return typed_rest_error(not_found(&name));
     }
     // Echo the payload verbatim. Real Lambda would execute user code; kuroko
     // intentionally does not — tests that just exercise the API contract
     // (e.g. SDK builders, Invoke parameter shapes) still pass.
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("X-Amz-Executed-Version", "$LATEST")
-        .body(Body::from(body))
-        .unwrap()
+    (
+        [
+            ("content-type", "application/json"),
+            ("x-amz-executed-version", "$LATEST"),
+        ],
+        body,
+    )
+        .into_response()
 }
 
 fn function_arn(name: &str) -> String {
@@ -338,27 +337,6 @@ fn not_found(name: &str) -> AwsError {
         format!("function '{name}' not found"),
     )
     .status(StatusCode::NOT_FOUND)
-}
-
-fn rest_json(status: StatusCode, body: &Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(body).unwrap_or_default()))
-        .unwrap()
-}
-
-fn rest_error(err: AwsError) -> Response {
-    let body = json!({
-        "Type": err.code,
-        "message": err.message,
-    });
-    Response::builder()
-        .status(err.status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", &err.code)
-        .body(Body::from(serde_json::to_vec(&body).unwrap_or_default()))
-        .unwrap()
 }
 
 fn sha256_of(input: &str) -> String {

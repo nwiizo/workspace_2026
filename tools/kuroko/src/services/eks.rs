@@ -7,9 +7,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
-use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use bytes::Bytes;
@@ -21,6 +20,7 @@ use crate::aws_error::AwsError;
 use crate::service::{
     EMULATED_ACCOUNT_ID, EMULATED_REGION, Service, ServiceContext, persistence_error,
 };
+use crate::services::rest_helpers::{rest_json, typed_rest_error};
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct State_ {
@@ -121,12 +121,12 @@ async fn create_cluster(State(state): State<EksState>, body: Bytes) -> Response 
     let name = match req.get("name").and_then(Value::as_str) {
         Some(n) => n.to_string(),
         None => {
-            return rest_error(AwsError::new("InvalidParameterException", "name required"));
+            return typed_rest_error(AwsError::new("InvalidParameterException", "name required"));
         }
     };
     let mut s = state.write();
     if s.clusters.contains_key(&name) {
-        return rest_error(
+        return typed_rest_error(
             AwsError::new(
                 "ResourceInUseException",
                 format!("cluster '{name}' already exists"),
@@ -167,7 +167,7 @@ async fn describe_cluster(State(state): State<EksState>, Path(name): Path<String
     let s = state.read();
     match s.clusters.get(&name) {
         Some(c) => rest_json(StatusCode::OK, &json!({ "cluster": cluster_json(c) })),
-        None => rest_error(not_found("cluster", &name)),
+        None => typed_rest_error(not_found("cluster", &name)),
     }
 }
 
@@ -175,7 +175,7 @@ async fn delete_cluster(State(state): State<EksState>, Path(name): Path<String>)
     let mut s = state.write();
     match s.clusters.remove(&name) {
         Some(c) => rest_json(StatusCode::OK, &json!({ "cluster": cluster_json(&c) })),
-        None => rest_error(not_found("cluster", &name)),
+        None => typed_rest_error(not_found("cluster", &name)),
     }
 }
 
@@ -191,7 +191,7 @@ async fn create_nodegroup(
     let ng_name = match req.get("nodegroupName").and_then(Value::as_str) {
         Some(n) => n.to_string(),
         None => {
-            return rest_error(AwsError::new(
+            return typed_rest_error(AwsError::new(
                 "InvalidParameterException",
                 "nodegroupName required",
             ));
@@ -200,10 +200,10 @@ async fn create_nodegroup(
     let mut s = state.write();
     let cluster = match s.clusters.get_mut(&cluster_name) {
         Some(c) => c,
-        None => return rest_error(not_found("cluster", &cluster_name)),
+        None => return typed_rest_error(not_found("cluster", &cluster_name)),
     };
     if cluster.nodegroups.contains_key(&ng_name) {
-        return rest_error(
+        return typed_rest_error(
             AwsError::new(
                 "ResourceInUseException",
                 format!("nodegroup '{ng_name}' already exists"),
@@ -245,7 +245,7 @@ async fn list_nodegroups(
     let s = state.read();
     let cluster = match s.clusters.get(&cluster_name) {
         Some(c) => c,
-        None => return rest_error(not_found("cluster", &cluster_name)),
+        None => return typed_rest_error(not_found("cluster", &cluster_name)),
     };
     let names: Vec<_> = cluster.nodegroups.keys().cloned().collect();
     rest_json(StatusCode::OK, &json!({ "nodegroups": names }))
@@ -258,11 +258,11 @@ async fn describe_nodegroup(
     let s = state.read();
     let cluster = match s.clusters.get(&cluster_name) {
         Some(c) => c,
-        None => return rest_error(not_found("cluster", &cluster_name)),
+        None => return typed_rest_error(not_found("cluster", &cluster_name)),
     };
     match cluster.nodegroups.get(&ng_name) {
         Some(ng) => rest_json(StatusCode::OK, &json!({ "nodegroup": nodegroup_json(ng) })),
-        None => rest_error(not_found("nodegroup", &ng_name)),
+        None => typed_rest_error(not_found("nodegroup", &ng_name)),
     }
 }
 
@@ -273,11 +273,11 @@ async fn delete_nodegroup(
     let mut s = state.write();
     let cluster = match s.clusters.get_mut(&cluster_name) {
         Some(c) => c,
-        None => return rest_error(not_found("cluster", &cluster_name)),
+        None => return typed_rest_error(not_found("cluster", &cluster_name)),
     };
     match cluster.nodegroups.remove(&ng_name) {
         Some(ng) => rest_json(StatusCode::OK, &json!({ "nodegroup": nodegroup_json(&ng) })),
-        None => rest_error(not_found("nodegroup", &ng_name)),
+        None => typed_rest_error(not_found("nodegroup", &ng_name)),
     }
 }
 
@@ -312,27 +312,6 @@ fn not_found(kind: &str, name: &str) -> AwsError {
         format!("{kind} '{name}' not found"),
     )
     .status(StatusCode::NOT_FOUND)
-}
-
-fn rest_json(status: StatusCode, body: &Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(body).unwrap_or_default()))
-        .unwrap()
-}
-
-fn rest_error(err: AwsError) -> Response {
-    let body = json!({
-        "Type": err.code,
-        "message": err.message,
-    });
-    Response::builder()
-        .status(err.status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", &err.code)
-        .body(Body::from(serde_json::to_vec(&body).unwrap_or_default()))
-        .unwrap()
 }
 
 pub fn register(registry: &Arc<crate::registry::Registry>) {

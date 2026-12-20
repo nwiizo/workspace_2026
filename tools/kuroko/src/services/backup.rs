@@ -5,10 +5,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
-use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use bytes::Bytes;
 use parking_lot::RwLock;
@@ -19,6 +18,7 @@ use crate::aws_error::AwsError;
 use crate::service::{
     EMULATED_ACCOUNT_ID, EMULATED_REGION, Service, ServiceContext, persistence_error,
 };
+use crate::services::rest_helpers::{rest_json, typed_rest_error};
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct State_ {
@@ -106,7 +106,7 @@ async fn create_vault(
 ) -> Response {
     let mut s = state.write();
     if s.vaults.contains_key(&name) {
-        return rest_error(AwsError::new(
+        return typed_rest_error(AwsError::new(
             "AlreadyExistsException",
             format!("vault '{name}' already exists"),
         ));
@@ -140,19 +140,16 @@ async fn describe_vault(State(state): State<BackupState>, Path(name): Path<Strin
                 "NumberOfRecoveryPoints": 0,
             }),
         ),
-        None => rest_error(not_found(&name)),
+        None => typed_rest_error(not_found(&name)),
     }
 }
 
 async fn delete_vault(State(state): State<BackupState>, Path(name): Path<String>) -> Response {
     let mut s = state.write();
     if s.vaults.remove(&name).is_none() {
-        return rest_error(not_found(&name));
+        return typed_rest_error(not_found(&name));
     }
-    Response::builder()
-        .status(StatusCode::NO_CONTENT)
-        .body(Body::empty())
-        .unwrap()
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn list_vaults(State(state): State<BackupState>) -> Response {
@@ -219,19 +216,16 @@ async fn get_plan(State(state): State<BackupState>, Path(id): Path<String>) -> R
                 "CreationDate": p.created.timestamp(),
             }),
         ),
-        None => rest_error(not_found(&id)),
+        None => typed_rest_error(not_found(&id)),
     }
 }
 
 async fn delete_plan(State(state): State<BackupState>, Path(id): Path<String>) -> Response {
     let mut s = state.write();
     if s.plans.remove(&id).is_none() {
-        return rest_error(not_found(&id));
+        return typed_rest_error(not_found(&id));
     }
-    Response::builder()
-        .status(StatusCode::NO_CONTENT)
-        .body(Body::empty())
-        .unwrap()
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn list_plans(State(state): State<BackupState>) -> Response {
@@ -258,24 +252,6 @@ fn not_found(name: &str) -> AwsError {
         format!("resource '{name}' not found"),
     )
     .status(StatusCode::NOT_FOUND)
-}
-
-fn rest_json(status: StatusCode, body: &Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(body).unwrap_or_default()))
-        .unwrap()
-}
-
-fn rest_error(err: AwsError) -> Response {
-    let body = json!({ "Type": err.code, "message": err.message });
-    Response::builder()
-        .status(err.status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", &err.code)
-        .body(Body::from(serde_json::to_vec(&body).unwrap_or_default()))
-        .unwrap()
 }
 
 pub fn register(registry: &Arc<crate::registry::Registry>) {

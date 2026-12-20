@@ -5,9 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
-use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post};
 use bytes::Bytes;
@@ -18,6 +17,7 @@ use crate::aws_error::AwsError;
 use crate::service::{
     EMULATED_ACCOUNT_ID, EMULATED_REGION, Service, ServiceContext, persistence_error,
 };
+use crate::services::rest_helpers::{rest_error, rest_json};
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct State_ {
@@ -298,24 +298,6 @@ async fn list_geofence_collections(State(state): State<LState>) -> Response {
         })
         .collect();
     rest_json(StatusCode::OK, &json!({ "Entries": items }))
-}
-
-fn rest_json(status: StatusCode, body: &Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(body).unwrap_or_default()))
-        .unwrap()
-}
-
-fn rest_error(err: AwsError) -> Response {
-    let body = json!({ "Message": err.message });
-    Response::builder()
-        .status(err.status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", &err.code)
-        .body(Body::from(serde_json::to_vec(&body).unwrap_or_default()))
-        .unwrap()
 }
 
 pub fn register(registry: &Arc<crate::registry::Registry>) {

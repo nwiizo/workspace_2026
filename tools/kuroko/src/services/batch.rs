@@ -5,9 +5,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
-use axum::body::Body;
 use axum::extract::State;
-use axum::http::{StatusCode, header};
+use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::post;
 use bytes::Bytes;
@@ -19,6 +18,7 @@ use crate::aws_error::AwsError;
 use crate::service::{
     EMULATED_ACCOUNT_ID, EMULATED_REGION, Service, ServiceContext, persistence_error,
 };
+use crate::services::rest_helpers::{rest_json, typed_error};
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct State_ {
@@ -396,24 +396,8 @@ async fn describe_compute_environments(State(state): State<BatchState>, _body: B
     rest_json(StatusCode::OK, &json!({ "computeEnvironments": envs }))
 }
 
-fn rest_json(status: StatusCode, body: &Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(body).unwrap_or_default()))
-        .unwrap()
-}
-
 fn rest_err(msg: &str) -> Response {
-    Response::builder()
-        .status(StatusCode::BAD_REQUEST)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", "ClientException")
-        .body(Body::from(
-            serde_json::to_vec(&json!({ "message": msg, "Type": "ClientException" }))
-                .unwrap_or_default(),
-        ))
-        .unwrap()
+    typed_error(StatusCode::BAD_REQUEST, "ClientException", msg)
 }
 
 pub fn register(registry: &Arc<crate::registry::Registry>) {

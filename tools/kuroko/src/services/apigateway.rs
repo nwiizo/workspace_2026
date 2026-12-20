@@ -11,10 +11,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
-use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use bytes::Bytes;
 use parking_lot::RwLock;
@@ -23,6 +22,7 @@ use uuid::Uuid;
 
 use crate::aws_error::AwsError;
 use crate::service::{Service, ServiceContext, persistence_error};
+use crate::services::rest_helpers::{rest_json, typed_rest_error};
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct State_ {
@@ -154,7 +154,7 @@ async fn create_rest_api(State(state): State<AgwState>, body: Bytes) -> Response
     };
     let name = match req.get("name").and_then(Value::as_str) {
         Some(n) => n.to_string(),
-        None => return rest_error(AwsError::new("BadRequestException", "name required")),
+        None => return typed_rest_error(AwsError::new("BadRequestException", "name required")),
     };
     let description = req
         .get("description")
@@ -199,25 +199,22 @@ async fn get_rest_api(State(state): State<AgwState>, Path(api_id): Path<String>)
     let s = state.read();
     match s.apis.get(&api_id) {
         Some(a) => rest_json(StatusCode::OK, &api_json(a)),
-        None => rest_error(not_found("rest api", &api_id)),
+        None => typed_rest_error(not_found("rest api", &api_id)),
     }
 }
 
 async fn delete_rest_api(State(state): State<AgwState>, Path(api_id): Path<String>) -> Response {
     if state.write().apis.remove(&api_id).is_none() {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     }
-    Response::builder()
-        .status(StatusCode::NO_CONTENT)
-        .body(Body::empty())
-        .unwrap()
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn get_resources(State(state): State<AgwState>, Path(api_id): Path<String>) -> Response {
     tracing::debug!(api_id = %api_id, "apigateway: get_resources");
     let s = state.read();
     let Some(api) = s.apis.get(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     let items: Vec<_> = api.resources.values().map(resource_json).collect();
     rest_json(
@@ -238,15 +235,15 @@ async fn create_resource(
     };
     let part = match req.get("pathPart").and_then(Value::as_str) {
         Some(p) => p.to_string(),
-        None => return rest_error(AwsError::new("BadRequestException", "pathPart required")),
+        None => return typed_rest_error(AwsError::new("BadRequestException", "pathPart required")),
     };
     let mut s = state.write();
     let Some(api) = s.apis.get_mut(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     let parent_path = match api.resources.get(&parent_id) {
         Some(p) => p.path.clone(),
-        None => return rest_error(not_found("resource", &parent_id)),
+        None => return typed_rest_error(not_found("resource", &parent_id)),
     };
     let path = if parent_path == "/" {
         format!("/{part}")
@@ -272,11 +269,11 @@ async fn get_resource(
 ) -> Response {
     let s = state.read();
     let Some(api) = s.apis.get(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     match api.resources.get(&resource_id) {
         Some(r) => rest_json(StatusCode::OK, &resource_json(r)),
-        None => rest_error(not_found("resource", &resource_id)),
+        None => typed_rest_error(not_found("resource", &resource_id)),
     }
 }
 
@@ -286,15 +283,12 @@ async fn delete_resource(
 ) -> Response {
     let mut s = state.write();
     let Some(api) = s.apis.get_mut(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     if api.resources.remove(&resource_id).is_none() {
-        return rest_error(not_found("resource", &resource_id));
+        return typed_rest_error(not_found("resource", &resource_id));
     }
-    Response::builder()
-        .status(StatusCode::NO_CONTENT)
-        .body(Body::empty())
-        .unwrap()
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn put_method(
@@ -317,10 +311,10 @@ async fn put_method(
         .unwrap_or(false);
     let mut s = state.write();
     let Some(api) = s.apis.get_mut(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     let Some(resource) = api.resources.get_mut(&resource_id) else {
-        return rest_error(not_found("resource", &resource_id));
+        return typed_rest_error(not_found("resource", &resource_id));
     };
     let method = Method {
         http_method: http_method.clone(),
@@ -340,15 +334,15 @@ async fn get_method(
     let s = state.read();
     let api = match s.apis.get(&api_id) {
         Some(a) => a,
-        None => return rest_error(not_found("rest api", &api_id)),
+        None => return typed_rest_error(not_found("rest api", &api_id)),
     };
     let resource = match api.resources.get(&resource_id) {
         Some(r) => r,
-        None => return rest_error(not_found("resource", &resource_id)),
+        None => return typed_rest_error(not_found("resource", &resource_id)),
     };
     match resource.methods.get(&http_method) {
         Some(m) => rest_json(StatusCode::OK, &method_json(m)),
-        None => rest_error(not_found("method", &http_method)),
+        None => typed_rest_error(not_found("method", &http_method)),
     }
 }
 
@@ -358,18 +352,15 @@ async fn delete_method(
 ) -> Response {
     let mut s = state.write();
     let Some(api) = s.apis.get_mut(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     let Some(resource) = api.resources.get_mut(&resource_id) else {
-        return rest_error(not_found("resource", &resource_id));
+        return typed_rest_error(not_found("resource", &resource_id));
     };
     if resource.methods.remove(&http_method).is_none() {
-        return rest_error(not_found("method", &http_method));
+        return typed_rest_error(not_found("method", &http_method));
     }
-    Response::builder()
-        .status(StatusCode::NO_CONTENT)
-        .body(Body::empty())
-        .unwrap()
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn put_integration(
@@ -402,13 +393,13 @@ async fn put_integration(
         .unwrap_or_default();
     let mut s = state.write();
     let Some(api) = s.apis.get_mut(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     let Some(resource) = api.resources.get_mut(&resource_id) else {
-        return rest_error(not_found("resource", &resource_id));
+        return typed_rest_error(not_found("resource", &resource_id));
     };
     let Some(method) = resource.methods.get_mut(&http_method) else {
-        return rest_error(not_found("method", &http_method));
+        return typed_rest_error(not_found("method", &http_method));
     };
     let integration = Integration {
         type_,
@@ -428,19 +419,19 @@ async fn get_integration(
     let s = state.read();
     let api = match s.apis.get(&api_id) {
         Some(a) => a,
-        None => return rest_error(not_found("rest api", &api_id)),
+        None => return typed_rest_error(not_found("rest api", &api_id)),
     };
     let resource = match api.resources.get(&resource_id) {
         Some(r) => r,
-        None => return rest_error(not_found("resource", &resource_id)),
+        None => return typed_rest_error(not_found("resource", &resource_id)),
     };
     let method = match resource.methods.get(&http_method) {
         Some(m) => m,
-        None => return rest_error(not_found("method", &http_method)),
+        None => return typed_rest_error(not_found("method", &http_method)),
     };
     match &method.integration {
         Some(i) => rest_json(StatusCode::OK, &integration_json(i)),
-        None => rest_error(not_found("integration", &http_method)),
+        None => typed_rest_error(not_found("integration", &http_method)),
     }
 }
 
@@ -460,7 +451,7 @@ async fn create_deployment(
     let id = short_id();
     let mut s = state.write();
     let Some(api) = s.apis.get_mut(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     let now = chrono::Utc::now();
     api.deployments.insert(id.clone(), now);
@@ -488,12 +479,14 @@ async fn create_stage(
     };
     let stage_name = match req.get("stageName").and_then(Value::as_str) {
         Some(s) => s.to_string(),
-        None => return rest_error(AwsError::new("BadRequestException", "stageName required")),
+        None => {
+            return typed_rest_error(AwsError::new("BadRequestException", "stageName required"));
+        }
     };
     let deployment_id = match req.get("deploymentId").and_then(Value::as_str) {
         Some(s) => s.to_string(),
         None => {
-            return rest_error(AwsError::new(
+            return typed_rest_error(AwsError::new(
                 "BadRequestException",
                 "deploymentId required",
             ));
@@ -501,10 +494,10 @@ async fn create_stage(
     };
     let mut s = state.write();
     let Some(api) = s.apis.get_mut(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     if !api.deployments.contains_key(&deployment_id) {
-        return rest_error(not_found("deployment", &deployment_id));
+        return typed_rest_error(not_found("deployment", &deployment_id));
     }
     api.stages.insert(stage_name.clone(), deployment_id.clone());
     rest_json(
@@ -523,7 +516,7 @@ async fn get_stage(
 ) -> Response {
     let s = state.read();
     let Some(api) = s.apis.get(&api_id) else {
-        return rest_error(not_found("rest api", &api_id));
+        return typed_rest_error(not_found("rest api", &api_id));
     };
     match api.stages.get(&stage_name) {
         Some(dep) => rest_json(
@@ -533,7 +526,7 @@ async fn get_stage(
                 "deploymentId": dep,
             }),
         ),
-        None => rest_error(not_found("stage", &stage_name)),
+        None => typed_rest_error(not_found("stage", &stage_name)),
     }
 }
 
@@ -596,27 +589,6 @@ fn not_found(kind: &str, id: &str) -> AwsError {
 
 fn short_id() -> String {
     Uuid::new_v4().simple().to_string()[..10].to_string()
-}
-
-fn rest_json(status: StatusCode, body: &Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(body).unwrap_or_default()))
-        .unwrap()
-}
-
-fn rest_error(err: AwsError) -> Response {
-    let body = json!({
-        "Type": err.code,
-        "message": err.message,
-    });
-    Response::builder()
-        .status(err.status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", &err.code)
-        .body(Body::from(serde_json::to_vec(&body).unwrap_or_default()))
-        .unwrap()
 }
 
 pub fn register(registry: &Arc<crate::registry::Registry>) {

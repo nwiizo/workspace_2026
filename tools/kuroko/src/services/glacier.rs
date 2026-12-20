@@ -7,18 +7,18 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::Router;
-use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, header};
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use parking_lot::RwLock;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::aws_error::AwsError;
 use crate::service::{
     EMULATED_ACCOUNT_ID, EMULATED_REGION, Service, ServiceContext, persistence_error,
 };
+use crate::services::rest_helpers::{error_response, rest_json};
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct State_ {
@@ -100,24 +100,18 @@ async fn create_vault(
         );
     }
     let arn = format!("arn:aws:glacier:{EMULATED_REGION}:{EMULATED_ACCOUNT_ID}:vaults/{name}");
+    let location = format!("/-/vaults/{}", arn.rsplit('/').next().unwrap_or(""));
     s.vaults.insert(
         name.clone(),
         Vault {
             name,
-            arn: arn.clone(),
+            arn,
             created: chrono::Utc::now(),
             size_in_bytes: 0,
             number_of_archives: 0,
         },
     );
-    Response::builder()
-        .status(StatusCode::CREATED)
-        .header(
-            "Location",
-            format!("/-/vaults/{}", arn.rsplit('/').next().unwrap_or("")),
-        )
-        .body(Body::empty())
-        .unwrap()
+    (StatusCode::CREATED, [("Location", location)]).into_response()
 }
 
 async fn describe_vault(
@@ -149,10 +143,7 @@ async fn delete_vault(
     Path((_acct, name)): Path<(String, String)>,
 ) -> Response {
     state.write().vaults.remove(&name);
-    Response::builder()
-        .status(StatusCode::NO_CONTENT)
-        .body(Body::empty())
-        .unwrap()
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn list_vaults(State(state): State<GlacierState>, Path(_acct): Path<String>) -> Response {
@@ -173,24 +164,12 @@ async fn list_vaults(State(state): State<GlacierState>, Path(_acct): Path<String
     rest_json(StatusCode::OK, &json!({ "VaultList": vaults }))
 }
 
-fn rest_json(status: StatusCode, body: &Value) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(serde_json::to_vec(body).unwrap_or_default()))
-        .unwrap()
-}
-
 fn rest_error(status: StatusCode, code: &str, msg: &str) -> Response {
-    Response::builder()
-        .status(status)
-        .header(header::CONTENT_TYPE, "application/json")
-        .header("x-amzn-errortype", code)
-        .body(Body::from(
-            serde_json::to_vec(&json!({ "code": code, "message": msg, "type": "Client" }))
-                .unwrap_or_default(),
-        ))
-        .unwrap()
+    error_response(
+        status,
+        code,
+        json!({ "code": code, "message": msg, "type": "Client" }),
+    )
 }
 
 pub fn register(registry: &Arc<crate::registry::Registry>) {
