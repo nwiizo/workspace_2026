@@ -4,6 +4,62 @@
 //! - HLD (Heavy-Light Decomposition)
 //! - Rerooting DP
 
+// Keep children in input order and record a parent-first traversal. Reversing
+// the traversal gives a bottom-up pass without recursion on long paths.
+fn orient_edges<T>(
+    graph: &mut [Vec<T>],
+    root: usize,
+    neighbor: impl Fn(&T) -> usize,
+) -> (Vec<usize>, Vec<usize>) {
+    let n = graph.len();
+    let mut parent = vec![n; n];
+    parent[root] = root;
+    let mut order = Vec::with_capacity(n);
+    order.push(root);
+    let mut cursor = 0;
+    while let Some(&v) = order.get(cursor) {
+        cursor += 1;
+        graph[v].retain(|edge| {
+            let u = neighbor(edge);
+            if parent[u] != n {
+                return false;
+            }
+            parent[u] = v;
+            order.push(u);
+            true
+        });
+    }
+    (parent, order)
+}
+
+struct RootedTree {
+    children: Vec<Vec<usize>>,
+    parent: Vec<usize>,
+    depth: Vec<usize>,
+    order: Vec<usize>,
+}
+
+impl RootedTree {
+    fn new(n: usize, edges: &[(usize, usize)], root: usize) -> Self {
+        let mut children = vec![vec![]; n];
+        for &(u, v) in edges {
+            children[u].push(v);
+            children[v].push(u);
+        }
+        let (parent, order) = orient_edges(&mut children, root, |&u| u);
+        let mut depth = vec![0; n];
+        for &v in order.iter().skip(1) {
+            depth[v] = depth[parent[v]] + 1;
+        }
+        Self {
+            children,
+            parent,
+            depth,
+            order,
+        }
+    }
+}
+
 /// LCA with binary lifting
 ///
 /// # Example
@@ -25,7 +81,6 @@
 pub struct Lca {
     parent: Vec<Vec<usize>>,
     depth: Vec<usize>,
-    log: usize,
 }
 
 impl Lca {
@@ -40,43 +95,26 @@ impl Lca {
     /// - Construction: O(N log N)
     /// - Query: O(log N)
     pub fn new(n: usize, edges: &[(usize, usize)], root: usize) -> Self {
-        let mut graph = vec![vec![]; n];
-        for &(u, v) in edges {
-            graph[u].push(v);
-            graph[v].push(u);
-        }
-
+        let RootedTree {
+            parent: direct,
+            depth,
+            ..
+        } = RootedTree::new(n, edges, root);
         let log = (usize::BITS - n.leading_zeros()) as usize;
-        let mut parent = vec![vec![n; n]; log];
-        let mut depth = vec![0; n];
-
-        // BFS to compute depth and immediate parent
-        let mut visited = vec![false; n];
-        let mut queue = std::collections::VecDeque::new();
-        queue.push_back(root);
-        visited[root] = true;
-        parent[0][root] = root;
-
-        while let Some(v) = queue.pop_front() {
-            for &u in &graph[v] {
-                if !visited[u] {
-                    visited[u] = true;
-                    parent[0][u] = v;
-                    depth[u] = depth[v] + 1;
-                    queue.push_back(u);
-                }
-            }
-        }
+        let mut parent = Vec::with_capacity(log);
+        parent.push(direct);
 
         // Binary lifting
         for k in 1..log {
-            for v in 0..n {
-                let p = parent[k - 1][v];
-                parent[k][v] = if p < n { parent[k - 1][p] } else { n };
-            }
+            let prev = &parent[k - 1];
+            parent.push(
+                prev.iter()
+                    .map(|&p| prev.get(p).copied().unwrap_or(n))
+                    .collect(),
+            );
         }
 
-        Self { parent, depth, log }
+        Self { parent, depth }
     }
 
     /// Get LCA of u and v
@@ -86,22 +124,17 @@ impl Lca {
         }
 
         // Bring v to same depth as u
-        let diff = self.depth[v] - self.depth[u];
-        for k in 0..self.log {
-            if (diff >> k) & 1 == 1 {
-                v = self.parent[k][v];
-            }
-        }
+        v = self.lift(v, self.depth[v] - self.depth[u]);
 
         if u == v {
             return u;
         }
 
         // Binary search for LCA
-        for k in (0..self.log).rev() {
-            if self.parent[k][u] != self.parent[k][v] {
-                u = self.parent[k][u];
-                v = self.parent[k][v];
+        for ancestors in self.parent.iter().rev() {
+            if ancestors[u] != ancestors[v] {
+                u = ancestors[u];
+                v = ancestors[v];
             }
         }
 
@@ -119,16 +152,17 @@ impl Lca {
     }
 
     /// Get k-th ancestor of v (0-indexed, 0 = v itself)
-    pub fn kth_ancestor(&self, mut v: usize, k: usize) -> Option<usize> {
-        if k > self.depth[v] {
-            return None;
-        }
-        for i in 0..self.log {
+    pub fn kth_ancestor(&self, v: usize, k: usize) -> Option<usize> {
+        (k <= self.depth[v]).then(|| self.lift(v, k))
+    }
+
+    fn lift(&self, mut v: usize, k: usize) -> usize {
+        for (i, ancestors) in self.parent.iter().enumerate() {
             if (k >> i) & 1 == 1 {
-                v = self.parent[i][v];
+                v = ancestors[v];
             }
         }
-        Some(v)
+        v
     }
 
     /// Get vertex on path from u to v at distance d from u
@@ -165,7 +199,6 @@ impl Lca {
 pub struct Hld {
     parent: Vec<usize>,
     depth: Vec<usize>,
-    heavy: Vec<usize>,
     head: Vec<usize>,
     pos: Vec<usize>,
     size: Vec<usize>,
@@ -178,82 +211,48 @@ impl Hld {
     /// - Construction: O(N)
     /// - Path query: O(log N) chains
     pub fn new(n: usize, edges: &[(usize, usize)], root: usize) -> Self {
-        let mut graph = vec![vec![]; n];
-        for &(u, v) in edges {
-            graph[u].push(v);
-            graph[v].push(u);
-        }
-
-        let mut parent = vec![n; n];
-        let mut depth = vec![0; n];
+        let RootedTree {
+            children,
+            parent,
+            depth,
+            order,
+        } = RootedTree::new(n, edges, root);
         let mut size = vec![1; n];
         let mut heavy = vec![n; n];
 
-        // DFS to compute size and heavy child
-        fn dfs_size(
-            v: usize,
-            p: usize,
-            graph: &[Vec<usize>],
-            parent: &mut [usize],
-            depth: &mut [usize],
-            size: &mut [usize],
-            heavy: &mut [usize],
-        ) {
-            parent[v] = p;
-            let mut max_size = 0;
-            for &u in &graph[v] {
-                if u != p {
-                    depth[u] = depth[v] + 1;
-                    dfs_size(u, v, graph, parent, depth, size, heavy);
-                    size[v] += size[u];
-                    if size[u] > max_size {
-                        max_size = size[u];
-                        heavy[v] = u;
-                    }
+        for v in order.into_iter().rev() {
+            for &u in &children[v] {
+                size[v] += size[u];
+                if heavy[v] == n || size[u] > size[heavy[v]] {
+                    heavy[v] = u;
                 }
             }
         }
-
-        dfs_size(root, n, &graph, &mut parent, &mut depth, &mut size, &mut heavy);
 
         // DFS to compute head and position
         let mut head = vec![0; n];
         let mut pos = vec![0; n];
-        let mut cnt = 0;
-
-        fn dfs_decompose(
-            v: usize,
-            h: usize,
-            graph: &[Vec<usize>],
-            parent: &[usize],
-            heavy: &[usize],
-            head: &mut [usize],
-            pos: &mut [usize],
-            cnt: &mut usize,
-        ) {
+        let mut stack = vec![(root, root)];
+        let mut next = 0;
+        while let Some((v, h)) = stack.pop() {
             head[v] = h;
-            pos[v] = *cnt;
-            *cnt += 1;
+            pos[v] = next;
+            next += 1;
 
-            // Visit heavy child first
-            if heavy[v] < parent.len() {
-                dfs_decompose(heavy[v], h, graph, parent, heavy, head, pos, cnt);
-            }
-
-            // Visit light children
-            for &u in &graph[v] {
-                if u != parent[v] && u != heavy[v] {
-                    dfs_decompose(u, u, graph, parent, heavy, head, pos, cnt);
+            // Stack order keeps the heavy chain contiguous, then visits light children in order.
+            for &u in children[v].iter().rev() {
+                if u != heavy[v] {
+                    stack.push((u, u));
                 }
             }
+            if heavy[v] < n {
+                stack.push((heavy[v], h));
+            }
         }
-
-        dfs_decompose(root, root, &graph, &parent, &heavy, &mut head, &mut pos, &mut cnt);
 
         Self {
             parent,
             depth,
-            heavy,
             head,
             pos,
             size,
@@ -269,11 +268,7 @@ impl Hld {
                 v = self.parent[self.head[v]];
             }
         }
-        if self.depth[u] < self.depth[v] {
-            u
-        } else {
-            v
-        }
+        if self.depth[u] < self.depth[v] { u } else { v }
     }
 
     /// Get path decomposition as ranges [l, r] in DFS order
@@ -327,20 +322,19 @@ impl Hld {
 /// ```
 /// use procon_lib::tree::rerooting;
 ///
-/// // Tree with edge weights, compute sum of distances from each vertex
+/// // Compute the greatest distance from each vertex.
 /// let edges = vec![(0, 1, 1i64), (0, 2, 2), (1, 3, 3)];
 /// let n = 4;
 ///
-/// // For distance sum: merge = add, add_edge = value + weight, identity = 0
 /// let result = rerooting(
 ///     n,
 ///     &edges,
 ///     || 0i64,           // identity
-///     |a, b| a + b,      // merge
-///     |v, e| v + e + 1,  // add_edge: add 1 for each descendant
+///     i64::max,
+///     |v, e| v + e,
 /// );
 ///
-/// // result[i] = sum of distances from vertex i
+/// assert_eq!(result, [4, 3, 6, 6]);
 /// ```
 pub fn rerooting<V, E, Identity, Merge, AddEdge>(
     n: usize,
@@ -362,58 +356,22 @@ where
         graph[*v].push((*u, e.clone()));
     }
 
+    if n == 0 {
+        return Vec::new();
+    }
+    let (_, order) = orient_edges(&mut graph, 0, |&(u, _)| u);
     let mut dp = vec![identity(); n];
-    let mut result = vec![identity(); n];
-
-    // First DFS: compute dp[v] = contribution from subtree rooted at v
-    fn dfs1<V, E, Identity, Merge, AddEdge>(
-        v: usize,
-        p: usize,
-        graph: &[Vec<(usize, E)>],
-        dp: &mut [V],
-        identity: &Identity,
-        merge: &Merge,
-        add_edge: &AddEdge,
-    ) where
-        V: Clone,
-        E: Clone,
-        Identity: Fn() -> V,
-        Merge: Fn(V, V) -> V,
-        AddEdge: Fn(V, E) -> V,
-    {
-        dp[v] = identity();
+    for &v in order.iter().rev() {
         for (u, e) in &graph[v] {
-            if *u != p {
-                dfs1(*u, v, graph, dp, identity, merge, add_edge);
-                dp[v] = merge(dp[v].clone(), add_edge(dp[*u].clone(), e.clone()));
-            }
+            dp[v] = merge(dp[v].clone(), add_edge(dp[*u].clone(), e.clone()));
         }
     }
 
-    // Second DFS: compute result[v] with v as root
-    fn dfs2<V, E, Identity, Merge, AddEdge>(
-        v: usize,
-        p: usize,
-        from_parent: V,
-        graph: &[Vec<(usize, E)>],
-        dp: &[V],
-        result: &mut [V],
-        identity: &Identity,
-        merge: &Merge,
-        add_edge: &AddEdge,
-    ) where
-        V: Clone,
-        E: Clone,
-        Identity: Fn() -> V,
-        Merge: Fn(V, V) -> V,
-        AddEdge: Fn(V, E) -> V,
-    {
-        let children: Vec<_> = graph[v]
-            .iter()
-            .filter(|(u, _)| *u != p)
-            .cloned()
-            .collect();
-
+    // Before visiting v, result[v] holds just its parent's contribution.
+    let mut result = vec![identity(); n];
+    for v in order {
+        let children = &graph[v];
+        let from_parent = result[v].clone();
         let m = children.len();
 
         // Compute prefix and suffix products
@@ -432,18 +390,17 @@ where
         // Result for v
         result[v] = merge(from_parent.clone(), prefix[m].clone());
 
-        // Recurse to children
+        // Give each child all contributions except its own.
         for i in 0..m {
             let (u, e) = &children[i];
-            let contribution =
-                add_edge(merge(from_parent.clone(), merge(prefix[i].clone(), suffix[i + 1].clone())), e.clone());
-            dfs2(*u, v, contribution, graph, dp, result, identity, merge, add_edge);
+            result[*u] = add_edge(
+                merge(
+                    from_parent.clone(),
+                    merge(prefix[i].clone(), suffix[i + 1].clone()),
+                ),
+                e.clone(),
+            );
         }
-    }
-
-    if n > 0 {
-        dfs1(0, n, &graph, &mut dp, &identity, &merge, &add_edge);
-        dfs2(0, n, identity(), &graph, &dp, &mut result, &identity, &merge, &add_edge);
     }
 
     result
@@ -499,5 +456,39 @@ mod tests {
 
         let (l1, r1) = hld.subtree(1);
         assert_eq!(r1 - l1, 3); // subtree of 1 has 3 nodes
+    }
+
+    #[test]
+    fn long_chain_uses_one_heavy_path() {
+        let n = 100_000;
+        let edges: Vec<_> = (1..n).map(|v| (v - 1, v)).collect();
+        let hld = Hld::new(n, &edges, n - 1);
+        assert_eq!(hld.path(0, n - 1, true), [(0, n - 1)]);
+        assert_eq!(hld.subtree(0), (n - 1, n));
+    }
+
+    #[test]
+    fn path_ranges_cover_the_vertices_between_endpoints() {
+        let edges = [(0, 1), (0, 2), (1, 3), (1, 4), (2, 5), (5, 6)];
+        for root in 0..7 {
+            let lca = Lca::new(7, &edges, root);
+            let hld = Hld::new(7, &edges, root);
+            for u in 0..7 {
+                for v in 0..7 {
+                    assert_eq!(hld.lca(u, v), lca.lca(u, v));
+                    let mut expected: Vec<_> = (0..=lca.dist(u, v))
+                        .map(|d| hld.pos(lca.jump(u, v, d).expect("vertex on path")))
+                        .collect();
+                    let mut actual: Vec<_> = hld
+                        .path(u, v, true)
+                        .into_iter()
+                        .flat_map(|(l, r)| l..=r)
+                        .collect();
+                    expected.sort_unstable();
+                    actual.sort_unstable();
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
     }
 }
