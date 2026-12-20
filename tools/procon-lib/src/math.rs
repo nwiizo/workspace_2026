@@ -16,11 +16,7 @@
 /// assert_eq!(gcd(0, 5), 5);
 /// ```
 pub fn gcd(a: i64, b: i64) -> i64 {
-    if b == 0 {
-        a.abs()
-    } else {
-        gcd(b, a % b)
-    }
+    if b == 0 { a.abs() } else { gcd(b, a % b) }
 }
 
 /// Least Common Multiple
@@ -48,7 +44,7 @@ pub fn lcm(a: i64, b: i64) -> i64 {
 /// use procon_lib::math::mod_pow;
 ///
 /// assert_eq!(mod_pow(2, 10, 1_000_000_007), 1024);
-/// assert_eq!(mod_pow(3, 100, 1_000_000_007), 983553326);
+/// assert_eq!(mod_pow(3, 100, 1_000_000_007), 886041711);
 /// ```
 pub fn mod_pow(mut base: i64, mut exp: i64, m: i64) -> i64 {
     let mut result = 1;
@@ -188,7 +184,10 @@ pub fn floor_sum_signed(n: i64, m: i64, a: i64, b: i64) -> i64 {
         (a as u64, 0i64)
     } else {
         let a2 = a.rem_euclid(m as i64) as u64;
-        (a2, -(n as i64 * (n as i64 - 1) / 2 * ((a2 as i64 - a) / m as i64)))
+        (
+            a2,
+            -(n as i64 * (n as i64 - 1) / 2 * ((a2 as i64 - a) / m as i64)),
+        )
     };
 
     let (b, b_neg) = if b >= 0 {
@@ -214,7 +213,8 @@ pub fn floor_sum_signed(n: i64, m: i64, a: i64, b: i64) -> i64 {
 /// assert_eq!(div_floor(7, -3), -3);
 /// ```
 pub fn div_floor(a: i64, b: i64) -> i64 {
-    a.div_euclid(b)
+    let remainder = a % b;
+    a / b - i64::from(remainder != 0 && (a < 0) != (b < 0))
 }
 
 /// Safe modulo (works correctly for negative numbers)
@@ -228,7 +228,12 @@ pub fn div_floor(a: i64, b: i64) -> i64 {
 /// assert_eq!(mod_floor(-1, 5), 4);
 /// ```
 pub fn mod_floor(a: i64, b: i64) -> i64 {
-    a.rem_euclid(b)
+    let remainder = a % b;
+    if remainder != 0 && (a < 0) != (b < 0) {
+        remainder + b
+    } else {
+        remainder
+    }
 }
 
 /// Ceiling division
@@ -242,7 +247,7 @@ pub fn mod_floor(a: i64, b: i64) -> i64 {
 /// assert_eq!(div_ceil(0, 3), 0);
 /// ```
 pub fn div_ceil(a: i64, b: i64) -> i64 {
-    (a + b - 1) / b
+    a / b + i64::from(a % b != 0 && (a < 0) == (b < 0))
 }
 
 /// Constants
@@ -297,6 +302,23 @@ mod tests {
         // i=4: floor(9/3)=3
         // total = 7
         assert_eq!(floor_sum_u64(5, 3, 2, 1), 7);
+    }
+
+    #[test]
+    fn signed_division_rounds_on_both_sides_of_zero() {
+        for (a, b, floor, ceil) in [
+            (7, -3, -3, -2),
+            (-7, -3, 2, 3),
+            (-6, 3, -2, -2),
+            (i64::MAX, 2, i64::MAX / 2, i64::MAX / 2 + 1),
+        ] {
+            assert_eq!(div_floor(a, b), floor);
+            assert_eq!(div_ceil(a, b), ceil);
+            assert_eq!(
+                i128::from(floor) * i128::from(b) + i128::from(mod_floor(a, b)),
+                i128::from(a)
+            );
+        }
     }
 
     #[test]

@@ -18,7 +18,7 @@
 ///
 /// assert_eq!(bit.prefix_sum(5), 5);   // [0,5) sum
 /// assert_eq!(bit.prefix_sum(10), 8);  // [0,10) sum
-/// assert_eq!(bit.sum(3, 7), 5);       // [3,7] sum
+/// assert_eq!(bit.sum(3, 7), 8);       // [3,7] includes both endpoints
 /// ```
 #[derive(Clone)]
 pub struct Bit {
@@ -54,7 +54,7 @@ impl Bit {
         i += 1;
         while i < self.data.len() {
             self.data[i] += x;
-            i += i & i.wrapping_neg();
+            i += i.isolate_lowest_one();
         }
     }
 
@@ -66,7 +66,7 @@ impl Bit {
         let mut s = 0;
         while i > 0 {
             s += self.data[i];
-            i -= i & i.wrapping_neg();
+            i -= i.isolate_lowest_one();
         }
         s
     }
@@ -134,9 +134,9 @@ impl Bit2D {
             let mut c = c + 1;
             while c <= self.w {
                 self.data[r][c] += x;
-                c += c & c.wrapping_neg();
+                c += c.isolate_lowest_one();
             }
-            r += r & r.wrapping_neg();
+            r += r.isolate_lowest_one();
         }
     }
 
@@ -147,17 +147,16 @@ impl Bit2D {
             let mut c = c;
             while c > 0 {
                 s += self.data[r][c];
-                c -= c & c.wrapping_neg();
+                c -= c.isolate_lowest_one();
             }
-            r -= r & r.wrapping_neg();
+            r -= r.isolate_lowest_one();
         }
         s
     }
 
     /// Get sum in rectangle [r1, r2] x [c1, c2]
     pub fn sum(&self, r1: usize, c1: usize, r2: usize, c2: usize) -> i64 {
-        self.prefix_sum(r2 + 1, c2 + 1) - self.prefix_sum(r2 + 1, c1)
-            - self.prefix_sum(r1, c2 + 1)
+        self.prefix_sum(r2 + 1, c2 + 1) - self.prefix_sum(r2 + 1, c1) - self.prefix_sum(r1, c2 + 1)
             + self.prefix_sum(r1, c1)
     }
 }

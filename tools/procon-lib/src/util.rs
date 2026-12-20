@@ -20,16 +20,7 @@
 /// assert_eq!(mapping, vec![1, 50, 100]);
 /// ```
 pub fn compress(a: &[i64]) -> (Vec<usize>, Vec<i64>) {
-    let mut sorted: Vec<i64> = a.to_vec();
-    sorted.sort();
-    sorted.dedup();
-
-    let compressed: Vec<usize> = a
-        .iter()
-        .map(|x| sorted.binary_search(x).unwrap())
-        .collect();
-
-    (compressed, sorted)
+    compress_generic(a)
 }
 
 /// Coordinate compression with generic type
@@ -40,7 +31,7 @@ pub fn compress_generic<T: Ord + Clone>(a: &[T]) -> (Vec<usize>, Vec<T>) {
 
     let compressed: Vec<usize> = a
         .iter()
-        .map(|x| sorted.binary_search(x).unwrap())
+        .map(|x| sorted.partition_point(|item| item < x))
         .collect();
 
     (compressed, sorted)
@@ -281,18 +272,14 @@ pub fn subsets(mask: u32) -> impl Iterator<Item = u32> {
             Some((sub - 1) & mask)
         }
     })
-    .chain(std::iter::once(0))
 }
 
 /// Iterate over all supersets within a universe
 pub fn supersets(mask: u32, universe: u32) -> impl Iterator<Item = u32> {
-    std::iter::successors(Some(mask), move |&sup| {
-        if sup == universe {
-            None
-        } else {
-            Some((sup + 1) | mask)
-        }
-    })
+    let optional = universe & !mask;
+    subsets(optional)
+        .take_while(move |_| mask & !universe == 0)
+        .map(move |missing| universe ^ missing)
 }
 
 /// Count set bits (popcount)
@@ -302,12 +289,12 @@ pub fn popcount(x: u64) -> u32 {
 
 /// Lowest set bit
 pub fn lowest_bit(x: u64) -> u64 {
-    x & x.wrapping_neg()
+    x.isolate_lowest_one()
 }
 
 /// Remove lowest set bit
 pub fn remove_lowest_bit(x: u64) -> u64 {
-    x & (x - 1)
+    x & x.wrapping_sub(1)
 }
 
 #[cfg(test)]
@@ -374,6 +361,14 @@ mod tests {
         assert_eq!(subs.len(), 8);
         assert!(subs.contains(&0b000));
         assert!(subs.contains(&0b111));
+    }
+
+    #[test]
+    fn bitmask_iteration_respects_empty_and_sparse_universes() {
+        assert_eq!(supersets(0b001, 0b101).collect::<Vec<_>>(), [1, 5]);
+        assert_eq!(supersets(0b010, 0b101).next(), None);
+        assert_eq!(subsets(0).collect::<Vec<_>>(), [0]);
+        assert_eq!(remove_lowest_bit(0), 0);
     }
 
     #[test]

@@ -38,6 +38,7 @@ pub trait Monoid {
 /// - Query: O(log N)
 /// - Update: O(log N)
 pub struct SegTree<M: Monoid + Clone> {
+    len: usize,
     size: usize,
     data: Vec<M>,
 }
@@ -55,6 +56,7 @@ impl<M: Monoid + Clone> SegTree<M> {
     pub fn new(n: usize) -> Self {
         let size = n.next_power_of_two();
         Self {
+            len: n,
             size,
             data: vec![M::identity(); 2 * size],
         }
@@ -74,18 +76,12 @@ impl<M: Monoid + Clone> SegTree<M> {
     /// assert_eq!(seg.query(0, 3).0, 6);
     /// ```
     pub fn from_vec(v: &[M]) -> Self {
-        let n = v.len();
-        let size = n.next_power_of_two();
-        let mut data = vec![M::identity(); 2 * size];
-
-        for (i, x) in v.iter().enumerate() {
-            data[size + i] = x.clone();
+        let mut tree = Self::new(v.len());
+        tree.data[tree.size..tree.size + v.len()].clone_from_slice(v);
+        for i in (1..tree.size).rev() {
+            tree.data[i] = tree.data[2 * i].op(&tree.data[2 * i + 1]);
         }
-        for i in (1..size).rev() {
-            data[i] = data[2 * i].op(&data[2 * i + 1]);
-        }
-
-        Self { size, data }
+        tree
     }
 
     /// Set value at index i
@@ -165,15 +161,15 @@ impl<M: Monoid + Clone> SegTree<M> {
     where
         F: Fn(&M) -> bool,
     {
-        if l >= self.size {
-            return self.size;
+        if l >= self.len {
+            return self.len;
         }
 
         let mut l = l + self.size;
         let mut sm = M::identity();
 
         loop {
-            while l % 2 == 0 {
+            while l.is_multiple_of(2) {
                 l /= 2;
             }
             if !f(&sm.op(&self.data[l])) {
@@ -188,11 +184,11 @@ impl<M: Monoid + Clone> SegTree<M> {
             }
             sm = sm.op(&self.data[l]);
             l += 1;
-            if l & (l.wrapping_neg()) == l {
+            if l.is_power_of_two() {
                 break;
             }
         }
-        self.size
+        self.len
     }
 
     /// Find the leftmost position where f(query(l, r)) is true
@@ -226,7 +222,7 @@ impl<M: Monoid + Clone> SegTree<M> {
                 return r + 1 - self.size;
             }
             sm = self.data[r].op(&sm);
-            if r & (r.wrapping_neg()) == r {
+            if r.is_power_of_two() {
                 break;
             }
         }
@@ -307,11 +303,7 @@ impl Monoid for Gcd {
     }
     fn op(&self, other: &Self) -> Self {
         fn gcd(a: i64, b: i64) -> i64 {
-            if b == 0 {
-                a
-            } else {
-                gcd(b, a % b)
-            }
+            if b == 0 { a } else { gcd(b, a % b) }
         }
         Gcd(gcd(self.0, other.0))
     }
@@ -415,8 +407,16 @@ mod tests {
 
     #[test]
     fn test_from_iterator() {
-        let seg: SegTree<Sum> = (0..5).map(|i| Sum(i)).collect();
+        let seg: SegTree<Sum> = (0..5).map(Sum).collect();
         assert_eq!(seg.query(0, 5).0, 10); // 0 + 1 + 2 + 3 + 4
+    }
+
+    #[test]
+    fn max_right_stops_at_logical_length() {
+        let seg = SegTree::<Sum>::new(5);
+        assert_eq!(seg.max_right(0, |_| true), 5);
+        assert_eq!(seg.max_right(5, |_| true), 5);
+        assert_eq!(SegTree::<Sum>::new(0).max_right(0, |_| true), 0);
     }
 
     #[test]
@@ -426,7 +426,9 @@ mod tests {
 
         // Find rightmost position where sum < 10
         let r = seg.max_right(0, |x| x.0 < 10);
-        assert_eq!(r, 4); // sum(0..4) = 10, so we stop at 4
+        assert_eq!(r, 3);
+        assert!(seg.query(0, r).0 < 10);
+        assert!(seg.query(0, r + 1).0 >= 10);
     }
 
     #[test]
@@ -436,6 +438,8 @@ mod tests {
 
         // Find leftmost position where sum < 10
         let l = seg.min_left(5, |x| x.0 < 10);
-        assert_eq!(l, 2); // sum(2..5) = 12 >= 10, sum(3..5) = 9 < 10
+        assert_eq!(l, 3);
+        assert!(seg.query(l, 5).0 < 10);
+        assert!(seg.query(l - 1, 5).0 >= 10);
     }
 }
