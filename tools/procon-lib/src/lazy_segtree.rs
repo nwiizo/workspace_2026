@@ -25,7 +25,6 @@
 /// - Query: O(log N)
 /// - Apply: O(log N)
 pub struct LazySegTree<T, L> {
-    n: usize,
     size: usize,
     log: usize,
     data: Vec<T>,
@@ -58,7 +57,6 @@ impl<T: Clone + Copy, L: Clone + Copy + PartialEq> LazySegTree<T, L> {
         let size = n.next_power_of_two();
         let log = size.trailing_zeros() as usize;
         Self {
-            n,
             size,
             log,
             data: vec![e(); 2 * size],
@@ -93,7 +91,6 @@ impl<T: Clone + Copy, L: Clone + Copy + PartialEq> LazySegTree<T, L> {
         }
 
         Self {
-            n,
             size,
             log,
             data,
@@ -286,11 +283,7 @@ impl LazySegTree<i64, i64> {
             || 0,
             |a, b| a.min(b),
             |f, x, _len| {
-                if x == i64::MAX {
-                    x
-                } else {
-                    x + f
-                }
+                if x == i64::MAX { x } else { x + f }
             },
             |f, g| f + g,
         )
@@ -304,11 +297,7 @@ impl LazySegTree<i64, i64> {
             || 0,
             |a, b| a.max(b),
             |f, x, _len| {
-                if x == i64::MIN {
-                    x
-                } else {
-                    x + f
-                }
+                if x == i64::MIN { x } else { x + f }
             },
             |f, g| f + g,
         )

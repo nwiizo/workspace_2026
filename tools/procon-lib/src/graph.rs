@@ -602,12 +602,7 @@ mod tests {
 
     #[test]
     fn test_bfs_01() {
-        let graph = vec![
-            vec![(1, 0), (2, 1)],
-            vec![(3, 1)],
-            vec![(3, 0)],
-            vec![],
-        ];
+        let graph = vec![vec![(1, 0), (2, 1)], vec![(3, 1)], vec![(3, 0)], vec![]];
         let dist = bfs_01(&graph, 0);
         assert_eq!(dist, vec![0, 0, 1, 1]);
     }

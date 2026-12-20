@@ -171,7 +171,6 @@ pub const INF: i64 = 1_000_000_000_000_000_000;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     #[test]
     fn test_chmin() {

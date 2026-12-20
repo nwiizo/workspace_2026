@@ -44,11 +44,7 @@ pub fn extgcd(a: i64, b: i64) -> (i64, i64, i64) {
 /// ```
 pub fn mod_inv_general(a: i64, m: i64) -> Option<i64> {
     let (g, x, _) = extgcd(a, m);
-    if g != 1 {
-        None
-    } else {
-        Some(x.rem_euclid(m))
-    }
+    if g != 1 { None } else { Some(x.rem_euclid(m)) }
 }
 
 /// Chinese Remainder Theorem (pair version)
@@ -187,9 +183,7 @@ pub fn discrete_log(g: i64, h: i64, p: i64) -> Option<i64> {
     let mut baby = HashMap::new();
     let mut val = 1i64;
     for j in 0..m {
-        if !baby.contains_key(&val) {
-            baby.insert(val, j);
-        }
+        baby.entry(val).or_insert(j);
         val = val * g % p;
     }
 

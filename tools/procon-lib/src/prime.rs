@@ -115,14 +115,14 @@ pub fn is_prime(n: u64) -> bool {
     if n == 2 || n == 3 {
         return true;
     }
-    if n % 2 == 0 {
+    if n.is_multiple_of(2) {
         return false;
     }
 
     // Write n-1 as 2^r * d
     let mut d = n - 1;
     let mut r = 0;
-    while d % 2 == 0 {
+    while d.is_multiple_of(2) {
         d /= 2;
         r += 1;
     }
@@ -185,7 +185,7 @@ fn mod_mul_u64(a: u64, b: u64, m: u64) -> u64 {
 /// assert!(f == 7 || f == 13);
 /// ```
 pub fn pollard_rho(n: u64) -> u64 {
-    if n % 2 == 0 {
+    if n.is_multiple_of(2) {
         return 2;
     }
     if is_prime(n) {
@@ -214,11 +214,7 @@ pub fn pollard_rho(n: u64) -> u64 {
 }
 
 fn gcd_u64(a: u64, b: u64) -> u64 {
-    if b == 0 {
-        a
-    } else {
-        gcd_u64(b, a % b)
-    }
+    if b == 0 { a } else { gcd_u64(b, a % b) }
 }
 
 /// Prime factorization using Pollard's rho
@@ -242,9 +238,9 @@ pub fn factorize(mut n: u64) -> Vec<(u64, usize)> {
 
     // Trial division for small factors
     for p in [2u64, 3, 5] {
-        if n % p == 0 {
+        if n.is_multiple_of(p) {
             let mut count = 0;
-            while n % p == 0 {
+            while n.is_multiple_of(p) {
                 n /= p;
                 count += 1;
             }
@@ -259,11 +255,11 @@ pub fn factorize(mut n: u64) -> Vec<(u64, usize)> {
         }
         if is_prime(n) {
             // Add to factors
-            if let Some(last) = factors.last_mut() {
-                if last.0 == n {
-                    last.1 += 1;
-                    return;
-                }
+            if let Some(last) = factors.last_mut()
+                && last.0 == n
+            {
+                last.1 += 1;
+                return;
             }
             factors.push((n, 1));
             return;
@@ -280,11 +276,11 @@ pub fn factorize(mut n: u64) -> Vec<(u64, usize)> {
     factors.sort_by_key(|&(p, _)| p);
     let mut merged: Vec<(u64, usize)> = Vec::new();
     for (p, c) in factors {
-        if let Some(last) = merged.last_mut() {
-            if last.0 == p {
-                last.1 += c;
-                continue;
-            }
+        if let Some(last) = merged.last_mut()
+            && last.0 == p
+        {
+            last.1 += c;
+            continue;
         }
         merged.push((p, c));
     }
@@ -394,7 +390,7 @@ pub fn mobius(n: i64) -> i32 {
             return 0;
         }
     }
-    if factors.len() % 2 == 0 {
+    if factors.len().is_multiple_of(2) {
         1
     } else {
         -1

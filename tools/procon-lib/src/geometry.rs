@@ -302,23 +302,15 @@ pub fn point_in_polygon(p: Point, polygon: &[Point]) -> i32 {
         let y2 = polygon[j].y;
 
         if y1 <= p.y {
-            if y2 > p.y {
-                if ccw(polygon[i], polygon[j], p) > 0 {
-                    winding += 1;
-                }
+            if y2 > p.y && ccw(polygon[i], polygon[j], p) > 0 {
+                winding += 1;
             }
-        } else if y2 <= p.y {
-            if ccw(polygon[i], polygon[j], p) < 0 {
-                winding -= 1;
-            }
+        } else if y2 <= p.y && ccw(polygon[i], polygon[j], p) < 0 {
+            winding -= 1;
         }
     }
 
-    if winding != 0 {
-        1
-    } else {
-        -1
-    }
+    if winding != 0 { 1 } else { -1 }
 }
 
 /// Closest pair of points

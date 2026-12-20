@@ -134,7 +134,6 @@ pub fn kmp_search(text: &[u8], pattern: &[u8]) -> Vec<usize> {
 pub struct RollingHash {
     hash: Vec<u64>,
     pow: Vec<u64>,
-    base: u64,
     modulo: u64,
 }
 
@@ -155,12 +154,7 @@ impl RollingHash {
             pow[i + 1] = Self::mod_mul(pow[i], base, modulo);
         }
 
-        Self {
-            hash,
-            pow,
-            base,
-            modulo,
-        }
+        Self { hash, pow, modulo }
     }
 
     fn mod_mul(a: u64, b: u64, m: u64) -> u64 {
@@ -169,23 +163,23 @@ impl RollingHash {
 
     fn mod_add(a: u64, b: u64, m: u64) -> u64 {
         let sum = a + b;
-        if sum >= m {
-            sum - m
-        } else {
-            sum
-        }
+        if sum >= m { sum - m } else { sum }
     }
 
     /// Get hash of s[l..r)
     pub fn get(&self, l: usize, r: usize) -> u64 {
-        let h = self.hash[r] + self.modulo
-            - Self::mod_mul(self.hash[l], self.pow[r - l], self.modulo);
+        let h =
+            self.hash[r] + self.modulo - Self::mod_mul(self.hash[l], self.pow[r - l], self.modulo);
         h % self.modulo
     }
 
     /// Combine two hashes
     pub fn combine(&self, h1: u64, h2: u64, len2: usize) -> u64 {
-        Self::mod_add(Self::mod_mul(h1, self.pow[len2], self.modulo), h2, self.modulo)
+        Self::mod_add(
+            Self::mod_mul(h1, self.pow[len2], self.modulo),
+            h2,
+            self.modulo,
+        )
     }
 }
 
@@ -285,9 +279,7 @@ pub fn lcp_array(s: &[u8], sa: &[usize]) -> Vec<usize> {
 
         lcp[rank[i] - 1] = h;
 
-        if h > 0 {
-            h -= 1;
-        }
+        h = h.saturating_sub(1);
     }
 
     lcp
