@@ -124,13 +124,13 @@ fn run() -> std::result::Result<i32, Box<dyn std::error::Error>> {
     };
     if args.matrix {
         write_matrix(&analysis, args.japanese, &mut out)?;
-        write_gate_line(options, &mut out)?;
+        design_gate_core::output::write_gate(&mut out, options.gate, options.japanese)?;
         out.flush()?;
         return Ok(exit_code(args.check, gate.as_ref()));
     }
     if args.suggest_hack {
         write_suggest_hack(&analysis, args.japanese, &mut out)?;
-        write_gate_line(options, &mut out)?;
+        design_gate_core::output::write_gate(&mut out, options.gate, options.japanese)?;
         out.flush()?;
         return Ok(exit_code(args.check, gate.as_ref()));
     }
@@ -170,29 +170,5 @@ fn exit_code(check: bool, gate: Option<&GateReport>) -> i32 {
     match gate {
         Some(gate) if gate.passed => 0,
         Some(_) | None => 1,
-    }
-}
-
-fn write_gate_line<W: Write>(options: OutputOptions<'_>, writer: &mut W) -> std::io::Result<()> {
-    if let Some(gate) = options.gate {
-        if options.japanese {
-            writeln!(
-                writer,
-                "check: {} (fail-on={}, threshold 以上の issue: {})",
-                if gate.passed { "PASS" } else { "FAIL" },
-                gate.fail_on,
-                gate.failing
-            )
-        } else {
-            writeln!(
-                writer,
-                "check: {} (fail-on={}, {} issue(s) at/above threshold)",
-                if gate.passed { "PASS" } else { "FAIL" },
-                gate.fail_on,
-                gate.failing
-            )
-        }
-    } else {
-        Ok(())
     }
 }

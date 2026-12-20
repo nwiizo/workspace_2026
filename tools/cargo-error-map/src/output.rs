@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use serde::Serialize;
@@ -7,9 +6,12 @@ use crate::analyzer::Analysis;
 use crate::baseline::BaselineDiff;
 use crate::blind_spot::BlindSpotManifest;
 use crate::issue::{Issue, Severity};
-use design_gate_core::{localized, localized_severity, localized_severity_by_name};
 
 pub use design_gate_core::GateReport;
+use design_gate_core::output::{
+    SeverityCounts, severity_counts, write_gate, write_summary, write_suppressed,
+};
+use design_gate_core::{localized, localized_severity};
 
 #[derive(Debug, Clone, Copy)]
 pub struct OutputOptions<'a> {
@@ -27,7 +29,7 @@ struct JsonReport<'a> {
     files_analyzed: usize,
     suppressed_issues: usize,
     issues: Vec<&'a Issue>,
-    summary: BTreeMap<String, usize>,
+    summary: SeverityCounts,
     blind_spots: &'a BlindSpotManifest,
     baseline: Option<&'a BaselineDiff>,
     gate: Option<&'a GateReport>,
@@ -45,7 +47,7 @@ pub fn write_json<W: Write>(
         grade: analysis.grade.to_string(),
         files_analyzed: analysis.files_analyzed,
         suppressed_issues: analysis.suppressed_issues,
-        summary: summary(&analysis.issues),
+        summary: severity_counts(analysis.issues.iter().map(|issue| issue.severity)),
         issues,
         blind_spots: &analysis.blind_spots,
         baseline,
@@ -70,11 +72,6 @@ pub fn write_text<W: Write>(
             analysis.files_analyzed,
             analysis.issues.len()
         )?;
-        writeln!(
-            writer,
-            "内訳: {}",
-            format_summary(&summary(&analysis.issues), true)
-        )?;
     } else {
         writeln!(
             writer,
@@ -83,23 +80,13 @@ pub fn write_text<W: Write>(
             analysis.files_analyzed,
             analysis.issues.len()
         )?;
-        writeln!(
-            writer,
-            "Breakdown: {}",
-            format_summary(&summary(&analysis.issues), false)
-        )?;
     }
-    if analysis.suppressed_issues > 0 {
-        if options.japanese {
-            writeln!(
-                writer,
-                "{} 件の issue を抑制しました",
-                analysis.suppressed_issues
-            )?;
-        } else {
-            writeln!(writer, "{} issues suppressed", analysis.suppressed_issues)?;
-        }
-    }
+    write_summary(
+        writer,
+        analysis.issues.iter().map(|issue| issue.severity),
+        options.japanese,
+    )?;
+    write_suppressed(writer, analysis.suppressed_issues, options.japanese)?;
     if let Some(diff) = baseline {
         if options.japanese {
             writeln!(
@@ -123,7 +110,7 @@ pub fn write_text<W: Write>(
             )?;
         }
     }
-    write_gate(options, writer)?;
+    write_gate(writer, options.gate, options.japanese)?;
     if options.summary {
         return write_blind_spot_pointer(analysis, options, writer);
     }
@@ -198,18 +185,8 @@ pub fn write_ai<W: Write>(
         writeln!(writer, "Grade: {}", analysis.grade)?;
         writeln!(writer, "Fix these findings in priority order.")?;
     }
-    if analysis.suppressed_issues > 0 {
-        if options.japanese {
-            writeln!(
-                writer,
-                "{} 件の issue を抑制しました",
-                analysis.suppressed_issues
-            )?;
-        } else {
-            writeln!(writer, "{} issues suppressed", analysis.suppressed_issues)?;
-        }
-    }
-    write_gate(options, writer)?;
+    write_suppressed(writer, analysis.suppressed_issues, options.japanese)?;
+    write_gate(writer, options.gate, options.japanese)?;
     for issue in filtered_issues(analysis, options.all) {
         if options.japanese {
             writeln!(
@@ -309,7 +286,7 @@ pub fn write_blind_spots<W: Write>(
         "{}",
         localized(options.japanese, "Blind spots / 未解析領域", "Blind spots")
     )?;
-    write_gate(options, writer)?;
+    write_gate(writer, options.gate, options.japanese)?;
     for blind in &manifest.blind_spots {
         let description = if options.japanese {
             &blind.description_ja
@@ -332,27 +309,6 @@ fn filtered_issues(analysis: &Analysis, all: bool) -> Vec<&Issue> {
         .collect()
 }
 
-fn summary(issues: &[Issue]) -> BTreeMap<String, usize> {
-    let mut counts = BTreeMap::new();
-    for issue in issues {
-        *counts.entry(issue.severity.to_string()).or_insert(0) += 1;
-    }
-    counts
-}
-
-fn format_summary(counts: &BTreeMap<String, usize>, japanese: bool) -> String {
-    if counts.is_empty() {
-        return localized(japanese, "なし", "none").to_string();
-    }
-    counts
-        .iter()
-        .map(|(severity, count)| {
-            format!("{}={count}", localized_severity_by_name(severity, japanese))
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 fn write_blind_spot_pointer<W: Write>(
     analysis: &Analysis,
     options: OutputOptions<'_>,
@@ -368,28 +324,5 @@ fn write_blind_spot_pointer<W: Write>(
         )
     } else {
         writeln!(writer, "\nUse `--blind-spots` to show the full manifest.")
-    }
-}
-
-fn write_gate<W: Write>(options: OutputOptions<'_>, writer: &mut W) -> io::Result<()> {
-    let Some(gate) = options.gate else {
-        return Ok(());
-    };
-    if options.japanese {
-        writeln!(
-            writer,
-            "check: {} (fail-on={}, threshold 以上の issue: {})",
-            if gate.passed { "PASS" } else { "FAIL" },
-            gate.fail_on,
-            gate.failing
-        )
-    } else {
-        writeln!(
-            writer,
-            "check: {} (fail-on={}, {} issue(s) at/above threshold)",
-            if gate.passed { "PASS" } else { "FAIL" },
-            gate.fail_on,
-            gate.failing
-        )
     }
 }

@@ -416,6 +416,23 @@ impl OnlyOne for Concrete { fn run(&self) {} }
 }
 
 #[test]
+fn empty_summary_and_check_output_follow_the_selected_language() {
+    let dir = write_project("pub fn run() {}\n");
+    let bin = env!("CARGO_BIN_EXE_cargo-trait-surface");
+    let summary = run_cli(bin, dir.path(), &["--summary"]);
+    assert!(summary.contains("Breakdown: none\n"));
+    assert!(!summary.contains("check:"));
+
+    let check = run_cli(
+        bin,
+        dir.path(),
+        &["--jp", "--summary", "--check", "--fail-on", "high"],
+    );
+    assert!(check.contains("内訳: なし\n"));
+    assert!(check.contains("check: PASS (fail-on=high, threshold 以上の issue: 0)\n"));
+}
+
+#[test]
 fn cli_modes_emit_expected_surfaces() {
     let dir = write_project(
         r#"
