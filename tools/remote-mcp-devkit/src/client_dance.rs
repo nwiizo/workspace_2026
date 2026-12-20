@@ -182,10 +182,7 @@ pub async fn run(
         .await?;
     let token_status = token_resp.status().as_u16();
     let token_body: Value = token_resp.json().await.unwrap_or(Value::Null);
-    let access_token = token_body
-        .get("access_token")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
+    let access_token = token_body.get("access_token").and_then(Value::as_str);
     steps.push(DanceStep {
         name: "token exchange".into(),
         ok: token_status == 200 && access_token.is_some(),
@@ -197,7 +194,7 @@ pub async fn run(
 
     // 7. authorized MCP call
     let mut authorized_status = None;
-    if let Some(tok) = &access_token {
+    if let Some(tok) = access_token {
         let resp = client
             .post(&mcp_url)
             .bearer_auth(tok)
@@ -216,13 +213,7 @@ pub async fn run(
     let report = DanceReport {
         base_url: base,
         steps,
-        access_token_preview: access_token.as_deref().map(|t| {
-            if t.len() > 12 {
-                format!("{}…", &t[..12])
-            } else {
-                t.to_string()
-            }
-        }),
+        access_token_preview: access_token.map(|token| crate::preview(token, 12)),
         authorized_call_status: authorized_status,
     };
 

@@ -434,14 +434,9 @@ where
                 .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
                 .collect();
             let bytes = resp.bytes().await.unwrap_or_default();
-            let body_str = String::from_utf8_lossy(&bytes).to_string();
+            let body_str = String::from_utf8_lossy(&bytes);
             let body_json: Option<Value> = serde_json::from_str(&body_str).ok();
             let (passed, messages) = assertion(status, &headers, body_json.as_ref());
-            let preview = if body_str.len() > 4096 {
-                format!("{}…", &body_str[..4096])
-            } else {
-                body_str
-            };
             CheckResult {
                 name: name.to_string(),
                 passed,
@@ -456,7 +451,7 @@ where
                 response: ResponseLog {
                     status,
                     headers,
-                    body_preview: preview,
+                    body_preview: crate::preview(&body_str, 4096),
                     body_json,
                 },
             }

@@ -654,7 +654,7 @@ fn render_markdown(r: &OAuthCodeReport) -> String {
                 .as_deref()
                 .map(|s| format!(
                     "`{}…` ({} chars)",
-                    &s.chars().take(8).collect::<String>(),
+                    s.chars().take(8).collect::<String>(),
                     s.len()
                 ))
                 .unwrap_or_else(|| "(none)".into())

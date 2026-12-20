@@ -23,13 +23,6 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    if rustls::crypto::ring::default_provider()
-        .install_default()
-        .is_err()
-    {
-        // already installed — fine
-    }
-
     let cli = Cli::parse();
     match cli.command {
         Cmd::Up(args) => cmd_up(args).await,

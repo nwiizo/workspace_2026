@@ -15,16 +15,11 @@ fn free_port() -> u16 {
     l.local_addr().expect("local_addr").port()
 }
 
-fn install_crypto() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-}
-
 async fn spawn_proxy_with(
     tmp: &TempDir,
     mcp_upstream: Option<String>,
     oauth_upstream: Option<String>,
 ) -> (String, String, PathBuf) {
-    install_crypto();
     let port = free_port();
     let state_dir = tmp.path().join("state");
     let artifact_dir = tmp.path().join("artifacts");
@@ -153,6 +148,30 @@ async fn smoke_checks_pass_against_local_proxy() {
     assert!(out.join("report.md").exists());
     assert!(out.join("network.json").exists());
     assert!(out.join("curl-equivalent.sh").exists());
+}
+
+#[tokio::test]
+async fn smoke_preserves_full_json_when_preview_splits_a_utf8_character() {
+    let tmp = TempDir::new().expect("temporary artifacts");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let base = format!("http://{}", listener.local_addr().expect("local address"));
+    let app = axum::Router::new().route(
+        "/.well-known/oauth-protected-resource",
+        axum::routing::get(|| async { axum::Json(format!("{}界", "a".repeat(4094))) }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+
+    let report = smoke::run(&base, "/mcp", tmp.path())
+        .await
+        .expect("smoke report");
+    let response = &report.checks[0].response;
+    assert_eq!(response.body_preview, format!("\"{}…", "a".repeat(4094)));
+    assert_eq!(
+        response.body_json,
+        Some(serde_json::json!(format!("{}界", "a".repeat(4094))))
+    );
 }
 
 #[tokio::test]
