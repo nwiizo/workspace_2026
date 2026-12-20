@@ -23,7 +23,7 @@
 #[derive(Default)]
 pub struct Trie {
     children: [Option<Box<Trie>>; 26],
-    is_end: bool,
+    endings: usize,
     count: usize,
 }
 
@@ -32,7 +32,7 @@ impl Trie {
         Self::default()
     }
 
-    /// Insert a word
+    /// Insert one occurrence of a lowercase ASCII word.
     pub fn insert(&mut self, word: &[u8]) {
         let mut node = self;
         for &c in word {
@@ -41,12 +41,12 @@ impl Trie {
             node = node.children[idx].get_or_insert_with(|| Box::new(Trie::default()));
         }
         node.count += 1;
-        node.is_end = true;
+        node.endings += 1;
     }
 
     /// Check if word exists
     pub fn contains(&self, word: &[u8]) -> bool {
-        self.find(word).map_or(false, |node| node.is_end)
+        self.find(word).is_some_and(|node| node.endings > 0)
     }
 
     /// Check if any word starts with prefix
@@ -68,27 +68,27 @@ impl Trie {
         Some(node)
     }
 
-    /// Delete a word (returns true if word existed)
+    /// Delete one occurrence of a word, returning whether it existed.
     pub fn delete(&mut self, word: &[u8]) -> bool {
         fn delete_recursive(node: &mut Trie, word: &[u8], depth: usize) -> bool {
             if depth == word.len() {
-                if !node.is_end {
+                if node.endings == 0 {
                     return false;
                 }
-                node.is_end = false;
+                node.endings -= 1;
                 node.count -= 1;
                 return true;
             }
 
             let idx = (word[depth] - b'a') as usize;
-            if let Some(child) = &mut node.children[idx] {
-                if delete_recursive(child, word, depth + 1) {
-                    node.count -= 1;
-                    if child.count == 0 {
-                        node.children[idx] = None;
-                    }
-                    return true;
+            if let Some(child) = &mut node.children[idx]
+                && delete_recursive(child, word, depth + 1)
+            {
+                node.count -= 1;
+                if child.count == 0 {
+                    node.children[idx] = None;
                 }
+                return true;
             }
             false
         }
@@ -126,23 +126,18 @@ impl XorTrie {
         Self {
             children: [None, None],
             count: 0,
-            max_bits,
+            max_bits: max_bits.min(u64::BITS as usize),
         }
     }
 
     /// Insert a number
-    pub fn insert(&mut self, mut num: u64) {
+    pub fn insert(&mut self, num: u64) {
+        let max_bits = self.max_bits;
         let mut node = self;
-        for i in (0..self.max_bits).rev() {
+        for i in (0..max_bits).rev() {
             let bit = ((num >> i) & 1) as usize;
             node.count += 1;
-            node = node.children[bit].get_or_insert_with(|| {
-                Box::new(XorTrie {
-                    children: [None, None],
-                    count: 0,
-                    max_bits: 0,
-                })
-            });
+            node = node.children[bit].get_or_insert_with(|| Box::new(Self::new(0)));
         }
         node.count += 1;
     }
@@ -159,14 +154,14 @@ impl XorTrie {
             }
 
             let b = ((num >> (bit - 1)) & 1) as usize;
-            if let Some(child) = &mut node.children[b] {
-                if delete_recursive(child, num, bit - 1) {
-                    node.count -= 1;
-                    if child.count == 0 {
-                        node.children[b] = None;
-                    }
-                    return true;
+            if let Some(child) = &mut node.children[b]
+                && delete_recursive(child, num, bit - 1)
+            {
+                node.count -= 1;
+                if child.count == 0 {
+                    node.children[b] = None;
                 }
+                return true;
             }
             false
         }
@@ -178,35 +173,17 @@ impl XorTrie {
     ///
     /// Returns 0 if trie is empty
     pub fn max_xor(&self, num: u64) -> u64 {
-        if self.count == 0 {
-            return 0;
-        }
-
-        let mut node = self;
-        let mut result = 0u64;
-
-        for i in (0..self.max_bits).rev() {
-            let bit = ((num >> i) & 1) as usize;
-            let opposite = 1 - bit;
-
-            // Try to go opposite direction for maximum XOR
-            if node.children[opposite].as_ref().map_or(false, |c| c.count > 0) {
-                result |= 1 << i;
-                node = node.children[opposite].as_ref().unwrap();
-            } else if node.children[bit].as_ref().map_or(false, |c| c.count > 0) {
-                node = node.children[bit].as_ref().unwrap();
-            } else {
-                break;
-            }
-        }
-
-        result
+        self.best_xor(num, 1).unwrap_or(0)
     }
 
-    /// Find minimum XOR with given number
+    /// Find minimum XOR with given number, or `u64::MAX` if empty.
     pub fn min_xor(&self, num: u64) -> u64 {
-        if self.count == 0 {
-            return u64::MAX;
+        self.best_xor(num, 0).unwrap_or(u64::MAX)
+    }
+
+    fn best_xor(&self, num: u64, preferred_bit: usize) -> Option<u64> {
+        if self.is_empty() {
+            return None;
         }
 
         let mut node = self;
@@ -215,18 +192,19 @@ impl XorTrie {
         for i in (0..self.max_bits).rev() {
             let bit = ((num >> i) & 1) as usize;
 
-            // Try to go same direction for minimum XOR
-            if node.children[bit].as_ref().map_or(false, |c| c.count > 0) {
-                node = node.children[bit].as_ref().unwrap();
-            } else if node.children[1 - bit].as_ref().map_or(false, |c| c.count > 0) {
-                result |= 1 << i;
-                node = node.children[1 - bit].as_ref().unwrap();
+            let preferred = bit ^ preferred_bit;
+            let chosen = if node.children[preferred].is_some() {
+                preferred
             } else {
-                break;
+                1 - preferred
+            };
+            node = node.children[chosen].as_deref()?;
+            if chosen != bit {
+                result |= 1 << i;
             }
         }
 
-        result
+        Some(result)
     }
 
     /// Check if trie is empty
@@ -285,17 +263,29 @@ mod tests {
     }
 
     #[test]
+    fn deleting_one_occurrence_preserves_duplicates_and_longer_words() {
+        let mut trie = Trie::new();
+        trie.insert(b"app");
+        trie.insert(b"app");
+        trie.insert(b"apple");
+        assert_eq!(trie.count_prefix(b"app"), 3);
+        assert!(trie.delete(b"app"));
+        assert!(trie.contains(b"app"));
+        assert_eq!(trie.count_prefix(b"app"), 2);
+        assert!(trie.delete(b"app"));
+        assert!(!trie.delete(b"app"));
+        assert_eq!(trie.count_prefix(b"app"), 1);
+        assert!(trie.contains(b"apple"));
+    }
+
+    #[test]
     fn test_xor_trie() {
         let mut trie = XorTrie::new(30);
         trie.insert(5);
         trie.insert(2);
         trie.insert(3);
 
-        // 6 ^ 3 = 5 (maximum)
         assert_eq!(trie.max_xor(6), 5);
-        // 6 ^ 5 = 3
-        // 6 ^ 2 = 4
-        // 6 ^ 3 = 5 (max)
     }
 
     #[test]
@@ -305,8 +295,24 @@ mod tests {
         trie.insert(2);
         trie.insert(3);
 
-        // 6 ^ 2 = 4 (minimum)
-        assert_eq!(trie.min_xor(6), 4);
+        assert_eq!(trie.min_xor(6), 6 ^ 5);
+    }
+
+    #[test]
+    fn xor_queries_match_a_direct_scan_after_deletion() {
+        let mut trie = XorTrie::new(64);
+        assert_eq!(trie.min_xor(0), u64::MAX);
+        assert_eq!(trie.max_xor(0), 0);
+        let values = [0, 2, 3, 5, 1 << 63];
+        for value in values {
+            trie.insert(value);
+        }
+        assert!(trie.delete(3));
+        for query in 0..16 {
+            let scores = values.iter().filter(|&&v| v != 3).map(|v| query ^ v);
+            assert_eq!(trie.min_xor(query), scores.clone().min().expect("values"));
+            assert_eq!(trie.max_xor(query), scores.max().expect("values"));
+        }
     }
 
     #[test]
